@@ -36,7 +36,7 @@
   - 使用 `Dockerfile` 的 `--platform=$BUILDPLATFORM` 原生交叉编译，一次云端构建 `linux/amd64` + `linux/arm64` 双架构镜像。
   - 同时推送至 **Docker Hub**（`fluxorb/clash-one`）与 **GitHub Container Registry**（`ghcr.io/fluxorb/clash-one`）。
   - 鉴权方式：GHCR 使用内置 `GITHUB_TOKEN`（`packages: write`）；Docker Hub 使用 GitHub 仓库 **Repository secrets** 中的 `DOCKERHUB_TOKEN`（不在代码或文档中存放明文 Token）。
-  - 标签策略：推送 `main` 分支自动更新 `latest` 标签；推送 `v*` 标签（如 `git tag v1.0.1 && git push origin v1.0.1`）自动发布对应独立版本标签（`v1.0.1` 与 `1.0.1`），不覆盖历史版本。
+  - 标签策略：仅保留带 `v` 前缀的版本号标签与 `latest`（不再生成无 `v` 的重复标签）；推送 `v*` 标签（如 `git tag v1.0.1 && git push origin v1.0.1`）自动发布 `v1.0.1` 并同步将 `latest` 更新指向该版本，历史版本标签永久保留。
 
 ## 常见问题
 - **开启 TUN 透明代理模式**：需在 `docker-compose.yml` 中取消 `cap_add: [NET_ADMIN]` 与 `/dev/net/tun` 挂载注释，并在 Web 面板「设置」中开启 TUN 开关后保存应用。
