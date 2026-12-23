@@ -28,7 +28,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Log in to Docker Hub
-        if: ${{ secrets.DOCKERHUB_TOKEN != '' }}
         uses: docker/login-action@v3
         with:
           username: ${{ github.repository_owner }}
@@ -40,7 +39,7 @@ jobs:
         with:
           images: |
             ghcr.io/${{ github.repository }}
-            ${{ secrets.DOCKERHUB_TOKEN != '' && format('{0}/clash-one', github.repository_owner) || '' }}
+            ${{ github.repository_owner }}/clash-one
           tags: |
             type=semver,pattern={{version}}
             type=ref,event=tag
@@ -58,7 +57,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Sync README to Docker Hub Overview
-        if: ${{ secrets.DOCKERHUB_TOKEN != '' && github.ref == 'refs/heads/main' }}
+        if: github.ref == 'refs/heads/main'
         uses: peter-evans/dockerhub-description@v4
         with:
           username: ${{ github.repository_owner }}
