@@ -39,4 +39,4 @@
 - 端口规划：宿主机 `7890` 为混合代理端口（HTTP/SOCKS5），`8080` 为 Mihomo Verge Web 管理面板端口。
 - 已于 2026-12-23 在本地 Docker Desktop 完成首次镜像构建与实机运行验证（内置内核 `mihomo v1.19.35`，已补充 `.dockerignore` 排除宿主机依赖目录）。
 
-- 已于 2026-12-23 正式发布 **Clash One `v1.0.0`** 双架构镜像至 Docker Hub（`fluxorb/clash-one:v1.0.0` 与 `fluxorb/clash-one:latest`，支持 `linux/amd64` + `linux/arm64`），GitHub 仓库为 `https://github.com/fluxorb/clash-one`。
+- 已于 2026-12-24 正式发布 **Clash One `v1.0.0`** 至 GitHub（`https://github.com/fluxorb/clash-one`），并通过 GitHub Actions 自动构建发布 `linux/amd64` + `linux/arm64` 双架构镜像至 GHCR（`ghcr.io/fluxorb/clash-one:latest` / `v1.0.0`）。

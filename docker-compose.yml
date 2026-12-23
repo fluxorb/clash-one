@@ -1,7 +1,7 @@
 services:
   clash-one:
     build: .
-    image: fluxorb/clash-one:latest
+    image: ghcr.io/fluxorb/clash-one:latest
     container_name: clash-one
     restart: unless-stopped
     ports:
