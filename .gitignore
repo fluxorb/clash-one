@@ -1,0 +1,21 @@
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# Build outputs
+/bin/
+/dist/
+/backend/web/dist/
+/frontend/dist/
+/frontend/node_modules/
+/data/
+*.exe
+*.out
+*.zip
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,255 @@
+package store
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// SubscriptionInfo holds parsed subscription-userinfo header metrics.
+type SubscriptionInfo struct {
+	Upload   int64 `json:"upload"`
+	Download int64 `json:"download"`
+	Total    int64 `json:"total"`
+	Expire   int64 `json:"expire"`
+}
+
+// Built-in local template identifiers.
+const (
+	TemplateACL4SSR      = "acl4ssr"       // ACL4SSR 增强版（不按国家分组）
+	TemplateRegionalAuto = "regional-auto" // 全球地区智能分流版（按国家/地区自动测速分组）
+)
+
+// Profile represents a remote subscription or local/pasted node profile.
+type Profile struct {
+	ID             string            `json:"id"`
+	Name           string            `json:"name"`
+	Description    string            `json:"description,omitempty"`
+	Type           string            `json:"type"`                  // "remote" | "local"
+	URL            string            `json:"url,omitempty"`         // remote subscription URL
+	UseTemplate    bool              `json:"useTemplate"`           // whether to wrap nodes with built-in local template
+	Template       string            `json:"template,omitempty"`    // "acl4ssr" | "regional-auto"
+	Prefix         string            `json:"prefix,omitempty"`
+	UserAgent      string            `json:"userAgent,omitempty"`
+	HTTPTimeout    int               `json:"httpTimeout,omitempty"` // seconds, 0 = default (25s)
+	UpdateInterval int               `json:"updateInterval"`        // minutes, 0 = manual only
+	UseSystemProxy bool              `json:"useSystemProxy"`
+	UseCoreProxy   bool              `json:"useCoreProxy"`
+	AllowInsecure  bool              `json:"allowInsecure"`
+	AutoUpdate     bool              `json:"autoUpdate"`
+	RawContent     string            `json:"rawContent,omitempty"`
+	SourceFormat   string            `json:"sourceFormat,omitempty"` // "clash-yaml" | "uri-list" | "base64"
+	NodeCount      int               `json:"nodeCount"`
+	UserInfo       *SubscriptionInfo `json:"userInfo,omitempty"`
+	LastUpdated    *time.Time        `json:"lastUpdated,omitempty"`
+	LastStatus     string            `json:"lastStatus"` // "idle" | "success" | "error"
+	LastError      string            `json:"lastError,omitempty"`
+	LastDuration   int64             `json:"lastDurationMs,omitempty"`
+	CreatedAt      time.Time         `json:"createdAt"`
+}
+
+// Settings holds global mihomo runtime settings controlled from the Web UI.
+type Settings struct {
+	MixedPort        int    `json:"mixedPort"`
+	AllowLan         bool   `json:"allowLan"`
+	IPv6             bool   `json:"ipv6"`
+	Mode             string `json:"mode"` // "rule" | "global" | "direct"
+	LogLevel         string `json:"logLevel"`
+	TunEnable        bool   `json:"tunEnable"`
+	TunStack         string `json:"tunStack"` // "system" | "gvisor" | "mixed"
+	UnifiedDelay     bool   `json:"unifiedDelay"`
+	TCPConcurrent    bool   `json:"tcpConcurrent"`
+	FakeIP           bool   `json:"fakeIp"`
+	ControllerSecret string `json:"controllerSecret"`
+}
+
+// AppState is the persisted root state stored in state.json.
+type AppState struct {
+	ActiveProfileID string    `json:"activeProfileId"`
+	Profiles        []Profile `json:"profiles"`
+	Settings        Settings  `json:"settings"`
+}
+
+// Store manages thread-safe persistence of AppState.
+type Store struct {
+	mu      sync.RWMutex
+	dataDir string
+	path    string
+	state   AppState
+}
+
+func DefaultSettings() Settings {
+	return Settings{
+		MixedPort:     7890,
+		AllowLan:      true,
+		IPv6:          false,
+		Mode:          "rule",
+		LogLevel:      "info",
+		TunEnable:     false,
+		TunStack:      "mixed",
+		UnifiedDelay:  true,
+		TCPConcurrent: true,
+		FakeIP:        true,
+	}
+}
+
+func New(dataDir string) (*Store, error) {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return nil, err
+	}
+	s := &Store{
+		dataDir: dataDir,
+		path:    filepath.Join(dataDir, "state.json"),
+		state: AppState{
+			Profiles: []Profile{},
+			Settings: DefaultSettings(),
+		},
+	}
+	if err := s.load(); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) DataDir() string {
+	return s.dataDir
+}
+
+func (s *Store) load() error {
+	b, err := os.ReadFile(s.path)
+	if err != nil {
+		return err
+	}
+	var st AppState
+	if err := json.Unmarshal(b, &st); err != nil {
+		return err
+	}
+	if st.Settings.MixedPort == 0 {
+		st.Settings = DefaultSettings()
+	}
+	if st.Profiles == nil {
+		st.Profiles = []Profile{}
+	}
+	for i := range st.Profiles {
+		if st.Profiles[i].Template == "" {
+			st.Profiles[i].Template = TemplateACL4SSR
+		}
+	}
+	s.state = st
+	return nil
+}
+
+func (s *Store) saveLocked() error {
+	b, err := json.MarshalIndent(s.state, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+func (s *Store) Snapshot() AppState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	cp := s.state
+	cp.Profiles = make([]Profile, len(s.state.Profiles))
+	copy(cp.Profiles, s.state.Profiles)
+	return cp
+}
+
+func (s *Store) GetSettings() Settings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state.Settings
+}
+
+func (s *Store) UpdateSettings(fn func(*Settings)) (Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.state.Settings)
+	if err := s.saveLocked(); err != nil {
+		return s.state.Settings, err
+	}
+	return s.state.Settings, nil
+}
+
+func (s *Store) ListProfiles() ([]Profile, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Profile, len(s.state.Profiles))
+	copy(out, s.state.Profiles)
+	return out, s.state.ActiveProfileID
+}
+
+func (s *Store) GetProfile(id string) (Profile, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, p := range s.state.Profiles {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Profile{}, false
+}
+
+func (s *Store) UpsertProfile(p Profile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.state.Profiles {
+		if s.state.Profiles[i].ID == p.ID {
+			s.state.Profiles[i] = p
+			return s.saveLocked()
+		}
+	}
+	s.state.Profiles = append(s.state.Profiles, p)
+	return s.saveLocked()
+}
+
+func (s *Store) DeleteProfile(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	idx := -1
+	for i, p := range s.state.Profiles {
+		if p.ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return os.ErrNotExist
+	}
+	s.state.Profiles = append(s.state.Profiles[:idx], s.state.Profiles[idx+1:]...)
+	if s.state.ActiveProfileID == id {
+		if len(s.state.Profiles) > 0 {
+			s.state.ActiveProfileID = s.state.Profiles[0].ID
+		} else {
+			s.state.ActiveProfileID = ""
+		}
+	}
+	return s.saveLocked()
+}
+
+func (s *Store) SetActiveProfile(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id != "" {
+		found := false
+		for _, p := range s.state.Profiles {
+			if p.ID == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return os.ErrNotExist
+		}
+	}
+	s.state.ActiveProfileID = id
+	return s.saveLocked()
+}
