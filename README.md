@@ -3,7 +3,8 @@
 **专为 Docker / NAS 打造的单容器一体代理管理面板**，内置 **Mihomo** 内核、纯本地多协议节点解析引擎与轻量原生分流模板，开箱即用，支持 `linux/amd64` 与 `linux/arm64` 双架构（群晖、飞牛、极空间、Unraid、威联通、软路由通用）。
 
 - **GitHub 源码与问题反馈（Issue / PR）**：https://github.com/fluxorb/clash-one
-- **容器镜像地址（GHCR）**：`ghcr.io/fluxorb/clash-one:latest`
+- **Docker Hub 镜像**：`fluxorb/clash-one:latest`（https://hub.docker.com/r/fluxorb/clash-one ）
+- **GHCR 备用镜像**：`ghcr.io/fluxorb/clash-one:latest`
 
 > **开源与免责声明**：本项目为独立开发的 Web 管理面板，底层驱动基于 [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)，界面交互受 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev) 启发，与官方团队无关。本项目不提供、不内置任何代理节点或订阅服务，仅用于学习与合法网络代理配置管理，遵循 **GPL-3.0** 开源协议。
 
@@ -34,7 +35,7 @@ docker run -d \
   -v $(pwd)/data:/root/.config/mihomo \
   -e TZ=Asia/Shanghai \
   -e WEB_PASSWORD="" \
-  ghcr.io/fluxorb/clash-one:latest
+  fluxorb/clash-one:latest
 ```
 
 ### 方式二：Docker Compose（推荐）
@@ -44,7 +45,7 @@ docker run -d \
 ```yaml
 services:
   clash-one:
-    image: ghcr.io/fluxorb/clash-one:latest
+    image: fluxorb/clash-one:latest # 备用镜像：ghcr.io/fluxorb/clash-one:latest
     container_name: clash-one
     restart: unless-stopped
     ports:
