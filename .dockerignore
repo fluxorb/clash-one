@@ -1,4 +1,7 @@
 .git
+AGENTS.md
+CLAUDE.md
+local-config/
 .env
 .env.*
 bin/
