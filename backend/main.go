@@ -23,7 +23,7 @@ func envOr(key, fallback string) string {
 }
 
 func main() {
-	dataDir := envOr("DATA_DIR", "/root/.config/mihomo")
+	dataDir := envOr("DATA_DIR", "/config")
 	mihomoBin := envOr("MIHOMO_BIN", "mihomo")
 	controllerAddr := envOr("MIHOMO_CONTROLLER", "127.0.0.1:9090")
 	webAddr := envOr("WEB_ADDR", ":7893")

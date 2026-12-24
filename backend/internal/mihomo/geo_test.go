@@ -1,6 +1,7 @@
 package mihomo
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestImageArchive(t *testing.T) {
@@ -33,7 +35,16 @@ func TestImageArchive(t *testing.T) {
 		}
 	}
 	ip := filepath.Join(dir, "geoip.dat")
-	if err := os.WriteFile(ip, []byte("bad"), 0600); err != nil {
+	original, err := os.ReadFile(ip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Damage with unchanged length must be detected before the first PUT.
+	if err := os.WriteFile(ip, make([]byte, len(original)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(ip, past, past); err != nil {
 		t.Fatal(err)
 	}
 	var puts atomic.Int32
@@ -42,14 +53,26 @@ func TestImageArchive(t *testing.T) {
 			http.Error(w, "download failed", 500)
 			return
 		}
-		if puts.Add(1) == 1 {
+		switch puts.Add(1) {
+		case 1:
+			if got, err := os.ReadFile(ip); err != nil || !bytes.Equal(got, original) {
+				t.Error("first reload reached core before disk repair")
+			}
+		case 2:
+			// Simulate damage after the preflight check.
+			if err := os.WriteFile(ip, []byte("bad"), 0600); err != nil {
+				t.Error(err)
+			}
 			http.Error(w, "can't download GeoIP.dat: EOF", 400)
 		}
 	}))
 	defer s.Close()
 	m.controllerAddr = strings.TrimPrefix(s.URL, "http://")
 	m.running = true
-	if err := m.ReloadConfig(context.Background()); err != nil || puts.Load() != 2 {
+	if err := m.ReloadConfig(context.Background()); err != nil || puts.Load() != 1 {
+		t.Fatalf("cached reload count=%d err=%v", puts.Load(), err)
+	}
+	if err := m.ReloadConfig(context.Background()); err != nil || puts.Load() != 3 {
 		t.Fatalf("reload count=%d err=%v", puts.Load(), err)
 	}
 	if err := os.Remove(filepath.Join(dir, "ASN.mmdb")); err != nil {
@@ -80,6 +103,33 @@ func TestImageArchive(t *testing.T) {
 	}
 	if got, err := os.ReadFile(ip); err != nil || string(got) != "original" {
 		t.Fatal("damaged backup replaced original")
+	}
+	if err := m.ReloadConfig(context.Background()); err == nil || puts.Load() != 4 {
+		t.Fatalf("failed repair must block reload: puts=%d err=%v", puts.Load(), err)
+	}
+}
+
+func BenchmarkGeoPreflight(b *testing.B) {
+	archive := os.Getenv("GEO_TEST_ARCHIVE")
+	if archive == "" {
+		b.Skip("requires image database archive")
+	}
+	m := NewManager("", b.TempDir(), "")
+	m.geoArchive = archive
+	if changed, err := m.repairGeo(true); err != nil || !changed {
+		b.Fatalf("setup: %v", err)
+	}
+	for _, tc := range []struct {
+		name  string
+		force bool
+	}{{"unchanged", false}, {"full", true}} {
+		b.Run(tc.name, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				if changed, err := m.repairGeo(tc.force); err != nil || changed {
+					b.Fatalf("unexpected repair: %v", err)
+				}
+			}
+		})
 	}
 }
 

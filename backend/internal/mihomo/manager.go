@@ -27,6 +27,7 @@ type Status struct {
 type Manager struct {
 	geoMu          sync.Mutex
 	geoArchive     string
+	verifiedGeo    map[string]os.FileInfo // guarded by geoMu
 	mu             sync.Mutex
 	binaryPath     string
 	configDir      string
@@ -174,9 +175,9 @@ func (m *Manager) Restart() error {
 func (m *Manager) ReloadConfig(ctx context.Context) error {
 	m.geoMu.Lock()
 	defer m.geoMu.Unlock()
-	// Avoid network timeouts if a database was deleted while the core was running.
+	// The core may serve cached rules even if the disk file is corrupt.
 	if _, err := m.repairGeo(false); err != nil {
-		log.Printf("[mihomo] 重载前补齐 Geo 数据失败: %v", err)
+		return fmt.Errorf("重载前检查或恢复 Geo 数据库失败: %w", err)
 	}
 	err := m.reload(ctx)
 	if err == nil || ctx.Err() != nil || !geoFailure(err) {

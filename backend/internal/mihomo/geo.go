@@ -60,7 +60,9 @@ func (m *Manager) UpdateGeo(ctx context.Context) (string, error) {
 
 // repairGeo is serialized with core updates and reloads. A missing archive is
 // allowed in a source checkout. Never treat permission errors as corruption.
-func (m *Manager) repairGeo(validate bool) (bool, error) {
+// Startup, updates and error recovery force a fresh check. Normal reloads
+// reuse validation only for the same file with unchanged size and mtime.
+func (m *Manager) repairGeo(force bool) (bool, error) {
 	if _, err := os.Stat(m.geoArchive); errors.Is(err, os.ErrNotExist) && os.Getenv("MIHOMO_BIN") != "/mihomo" {
 		return false, nil
 	} else if err != nil {
@@ -69,6 +71,9 @@ func (m *Manager) repairGeo(validate bool) (bool, error) {
 	files, err := os.ReadDir(m.configDir)
 	if err != nil {
 		return false, err
+	}
+	if force || m.verifiedGeo == nil {
+		m.verifiedGeo = make(map[string]os.FileInfo, len(geoNames))
 	}
 	needed := make(map[string]string)
 	for _, name := range geoNames {
@@ -81,10 +86,8 @@ func (m *Manager) repairGeo(validate bool) (bool, error) {
 			}
 		}
 		if existing == nil {
+			delete(m.verifiedGeo, name)
 			needed[name] = filepath.Join(m.configDir, name)
-			continue
-		}
-		if !validate {
 			continue
 		}
 		info, err := existing.Info()
@@ -95,18 +98,38 @@ func (m *Manager) repairGeo(validate bool) (bool, error) {
 			return false, fmt.Errorf("无法安全检查 %s，已保留原文件", existing.Name())
 		}
 		path := filepath.Join(m.configDir, existing.Name())
+		prev := m.verifiedGeo[name]
+		if prev != nil && prev.Name() == info.Name() && prev.Size() == info.Size() &&
+			prev.ModTime().Equal(info.ModTime()) && os.SameFile(prev, info) {
+			continue
+		}
+		delete(m.verifiedGeo, name)
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return false, err
 		}
 		if !validGeo(name, b) {
 			needed[name] = path
+		} else {
+			m.verifiedGeo[name] = info
 		}
 	}
 	if len(needed) == 0 {
 		return false, nil
 	}
-	return restoreGeo(m.geoArchive, needed)
+	changed, err := restoreGeo(m.geoArchive, needed)
+	if err != nil {
+		return false, err
+	}
+	// The archive reader validated these bytes before replacing the files.
+	for name, dst := range needed {
+		info, err := os.Lstat(dst)
+		if err != nil {
+			return changed, err
+		}
+		m.verifiedGeo[name] = info
+	}
+	return changed, nil
 }
 
 // Only write to selected local paths, never paths supplied by the archive.

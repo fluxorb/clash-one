@@ -8,7 +8,7 @@ services:
       - "7890:7890"   # 混合代理端口 (HTTP / SOCKS5)
       - "7893:7893"   # Clash One Web 管理面板
     volumes:
-      - ./data:/root/.config/mihomo
+      - ./data:/config
     environment:
       - TZ=Asia/Shanghai
       # 可选：设置 Web 管理面板访问密码（公网部署请务必设置，留空为局域网免密访问）

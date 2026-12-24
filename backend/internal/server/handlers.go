@@ -17,7 +17,7 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.0.1"
+const AppVersion = "v1.1.0"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())

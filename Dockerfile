@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.19
 # Stage 1: Build Vue 3 + Tailwind frontend (runs natively on build host for fast multi-arch builds)
 FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder
 WORKDIR /src/frontend
@@ -26,10 +27,13 @@ RUN (wget -T 60 -O /geo/ASN.mmdb https://github.com/MetaCubeX/meta-rules-dat/rel
     tar -czf /geo-backup.tar.gz -C /geo geoip.dat geosite.dat geoip.metadb ASN.mmdb && \
     GEO_TEST_ARCHIVE=/geo-backup.tar.gz go test -count=1 ./internal/mihomo -run '^TestImageArchive$'
 
-FROM mihomo-base
+# Copy the runtime filesystem without inheriting the upstream anonymous volume.
+FROM scratch
+COPY --from=mihomo-base --exclude=root/.config/mihomo / /
+VOLUME ["/config"]
 COPY --from=geo-builder /geo-backup.tar.gz /opt/clash-one/geo-backup.tar.gz
 LABEL org.opencontainers.image.title="Clash One" \
-      org.opencontainers.image.version="v1.0.1" \
+      org.opencontainers.image.version="v1.1.0" \
       org.opencontainers.image.source="https://github.com/fluxorb/clash-one" \
       org.opencontainers.image.description="All-in-one Docker/NAS Web dashboard & local subscription manager powered by Mihomo" \
       org.opencontainers.image.licenses="GPL-3.0"
@@ -37,7 +41,7 @@ LABEL org.opencontainers.image.title="Clash One" \
 COPY --from=backend-builder /out/clash-one /usr/local/bin/clash-one
 
 ENV TZ=Asia/Shanghai \
-    DATA_DIR=/root/.config/mihomo \
+    DATA_DIR=/config \
     MIHOMO_BIN=/mihomo \
     MIHOMO_CONTROLLER=127.0.0.1:9090 \
     WEB_ADDR=:7893
