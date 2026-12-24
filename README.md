@@ -31,7 +31,7 @@ docker run -d \
   --name clash-one \
   --restart unless-stopped \
   -p 7890:7890 \
-  -p 8080:8080 \
+  -p 7893:7893 \
   -v $(pwd)/data:/root/.config/mihomo \
   -e TZ=Asia/Shanghai \
   -e WEB_PASSWORD="" \
@@ -50,7 +50,7 @@ services:
     restart: unless-stopped
     ports:
       - "7890:7890" # 混合代理端口 (HTTP / SOCKS5)
-      - "8080:8080" # Clash One Web 管理面板
+      - "7893:7893" # Clash One Web 管理面板
     volumes:
       - ./data:/root/.config/mihomo
     environment:
@@ -70,7 +70,11 @@ services:
 docker compose up -d
 ```
 
-启动完成后，浏览器访问 `http://<你的IP>:8080` 进入管理面板。
+启动完成后，浏览器访问 `http://<你的IP>:7893` 进入管理面板。
+
+**从 v1.0.0 升级**时，保留原来的 `./data` 挂载，将面板映射改为 `7893:7893`，如有自定义 `WEB_ADDR` 请同步调整。使用新镜像重新创建容器后，记得更新书签和反向代理地址。混合代理端口仍为 `7890`。
+
+**离线恢复**。镜像内置 GeoIP、GeoSite、MetaDB 和 ASN 四个数据库的压缩备份。内核启动前会检查本地文件，仅恢复缺失或校验失败的数据库。热重载前会补齐缺失文件，若内核报告 Geo 错误且修复了文件，会再试一次。更新使用 jsDelivr。在线更新失败时，面板会提示保留本地数据、已恢复备份或具体失败原因。离线备份不保证是最新版本，远程订阅和外部规则仍需联网。
 
 ---
 
@@ -78,7 +82,7 @@ docker compose up -d
 
 | 容器端口 | 协议 | 默认映射 | 含义与用途 |
 | :---: | :---: | :---: | :--- |
-| `8080` | TCP (HTTP/WS) | `8080:8080` | **Clash One Web 管理面板端口**，提供页面访问、订阅管理与内核接口反代 |
+| `7893` | TCP (HTTP/WS) | `7893:7893` | **Clash One Web 管理面板端口**，提供页面访问、订阅管理与内核接口反代 |
 | `7890` | TCP / UDP | `7890:7890` | **混合代理端口（HTTP + SOCKS5）**，供局域网设备或其他 Docker 容器配置代理 |
 | `9090` | TCP (仅容器内) | 无需映射 | Mihomo 内核内部控制接口（默认仅监听 `127.0.0.1:9090`，由 Web 面板内部鉴权代理，不建议直接暴露） |
 
@@ -91,7 +95,7 @@ docker compose up -d
 | `WEB_PASSWORD` | 空（免密） | Web 管理面板登录密码；**若映射到公网务必设置强密码** |
 | `TZ` | `Asia/Shanghai` | 容器时区（影响日志时间与订阅到期时间显示） |
 | `DATA_DIR` | `/root/.config/mihomo` | 持久化数据目录（存放 `state.json`、`config.yaml` 及 Geo 数据库） |
-| `WEB_ADDR` | `:8080` | Web 管理面板容器内监听地址 |
+| `WEB_ADDR` | `:7893` | Web 管理面板容器内监听地址 |
 | `MIHOMO_CONTROLLER` | `127.0.0.1:9090` | 内核控制接口监听地址 |
 
 **持久化挂载卷**：将宿主机目录（如 `./data`）映射到容器内 `/root/.config/mihomo`，更新或重建容器时所有订阅与设置均自动保留。
@@ -103,5 +107,7 @@ docker compose up -d
 使用中遇到 Bug、NAS 适配问题或有新功能建议，欢迎前往 GitHub 提交 [Issue](https://github.com/fluxorb/clash-one/issues) 或 [Pull Request](https://github.com/fluxorb/clash-one/pulls)。
 
 ## License
+
+Geo 数据来自 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat)。This product includes GeoLite2 data created by MaxMind, available from [MaxMind](https://www.maxmind.com/).
 
 GNU General Public License v3.0 (GPL-3.0)

@@ -18,7 +18,7 @@
   - `DATA_DIR`：配置与持久化数据目录（容器内默认 `/root/.config/mihomo`）。
   - `MIHOMO_BIN`：`mihomo` 可执行文件路径（容器内默认 `/mihomo`）。
   - `MIHOMO_CONTROLLER`：内部控制接口地址（默认 `127.0.0.1:9090`）。
-  - `WEB_ADDR`：Web 面板监听地址（默认 `:8080`）。
+  - `WEB_ADDR`：Web 面板监听地址（默认 `:7893`）。
 
 常用命令：
 - 后端单元测试：`go -C backend test -v ./...`
@@ -27,7 +27,7 @@
 - Docker 一键构建并启动：`docker compose up -d --build`
 
 ## 版本规范与云端双发流程
-- 采用语义化版本号 `v主版本.次版本.修订号`（当前正式版 `v1.0.0`，版本号维护在 `backend/internal/server/handlers.go` 的 `AppVersion` 常量）。
+- 采用语义化版本号 `v主版本.次版本.修订号`（当前源码版本 `v1.0.1`，版本号维护在 `backend/internal/server/handlers.go` 的 `AppVersion` 常量）。
 - 每次提交前，必须在 `docs/changelogs/YYYY-MM.md` 中追加带时间戳的变更记录。
 - **GitHub 仓库与匿名提交约定**：
   - 官方仓库：`https://github.com/fluxorb/clash-one`（Public，遵循根目录 `LICENSE` GNU GPL-3.0）。
@@ -39,6 +39,8 @@
   - 标签策略：仅保留带 `v` 前缀的版本号标签与 `latest`（不再生成无 `v` 的重复标签）；推送 `v*` 标签（如 `git tag v1.0.1 && git push origin v1.0.1`）自动发布 `v1.0.1` 并同步将 `latest` 更新指向该版本，历史版本标签永久保留。
 
 ## 常见问题
+- 挂载空数据目录会遮住原镜像的 Geo 文件。构建时将 geoip.dat、geosite.dat、geoip.metadb 和 ASN.mmdb 打包到 `/opt/clash-one/geo-backup.tar.gz`。启动、更新和重载时由 `backend/internal/mihomo/geo.go` 检查并按需恢复。恢复失败时检查数据目录写权限、磁盘空间和备份完整性。
+- 测试真实备份时将 `GEO_TEST_ARCHIVE` 设为压缩包绝对路径，再执行 `go -C backend test -count=1 ./internal/mihomo`。MetaDB 的描述字段可为空，严格的 MaxMind Verify 会误判，使用读取元数据和查询测试代替。
 - **开启 TUN 透明代理模式**：需在 `docker-compose.yml` 中取消 `cap_add: [NET_ADMIN]` 与 `/dev/net/tun` 挂载注释，并在 Web 面板「设置」中开启 TUN 开关后保存应用。
 - **本地无 `mihomo` 二进制时开发**：后端启动时会自动检测 `MIHOMO_BIN` 与 `/mihomo`，未找到时进入待机模式，不阻塞 Web UI 与订阅解析功能调试。
 - **GitHub Actions 同步 Docker Hub 简介报 403**：Docker Hub 要求修改仓库简介的 PAT 需具备更高权限；工作流中该步骤已设置 `continue-on-error: true`，不影响双架构镜像发布。
@@ -46,5 +48,5 @@
 ## 其他备忘
 - 品牌标识：项目名 **Clash One**，采用无损 SVG「全球节点星轨」图标（`frontend/public/favicon.svg` 与 512×512 PNG `clash-one-avatar.png`）。
 - 前端页面默认使用中文，支持浅色/深色主题自动记忆；侧边栏左上角仅展示图标与名称，软件版本与 Mihomo 内核版本统一展示在「设置」页。
-- 端口规划：宿主机 `7890` 为混合代理端口（HTTP/SOCKS5），`8080` 为 Clash One Web 管理面板端口。
+- 端口规划：宿主机 `7890` 为混合代理端口（HTTP/SOCKS5），`7893` 为 Clash One Web 管理面板端口。
 - 已于 2026-12-24 正式发布 **Clash One `v1.0.0`**，完成 GitHub 开源仓库、GHCR 与 Docker Hub 双架构镜像同步上线。

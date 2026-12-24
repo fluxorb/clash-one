@@ -25,6 +25,8 @@ type Status struct {
 }
 
 type Manager struct {
+	geoMu          sync.Mutex
+	geoArchive     string
 	mu             sync.Mutex
 	binaryPath     string
 	configDir      string
@@ -38,6 +40,7 @@ type Manager struct {
 
 func NewManager(binaryPath, configDir, controllerAddr string) *Manager {
 	return &Manager{
+		geoArchive:     "/opt/clash-one/geo-backup.tar.gz",
 		binaryPath:     binaryPath,
 		configDir:      configDir,
 		controllerAddr: controllerAddr,
@@ -102,6 +105,16 @@ func (m *Manager) supervise(stopCh chan struct{}) {
 		default:
 		}
 
+		m.geoMu.Lock()
+		if _, err := m.repairGeo(true); err != nil {
+			log.Printf("[mihomo] 启动前恢复 Geo 数据失败: %v", err)
+		}
+		m.geoMu.Unlock()
+		select {
+		case <-stopCh:
+			return
+		default:
+		}
 		cmd := exec.Command(m.binaryPath, "-d", m.configDir, "-f", m.ConfigPath())
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -159,6 +172,27 @@ func (m *Manager) Restart() error {
 
 // ReloadConfig asks the running mihomo instance to hot-reload config.yaml via its REST API.
 func (m *Manager) ReloadConfig(ctx context.Context) error {
+	m.geoMu.Lock()
+	defer m.geoMu.Unlock()
+	// Avoid network timeouts if a database was deleted while the core was running.
+	if _, err := m.repairGeo(false); err != nil {
+		log.Printf("[mihomo] 重载前补齐 Geo 数据失败: %v", err)
+	}
+	err := m.reload(ctx)
+	if err == nil || ctx.Err() != nil || !geoFailure(err) {
+		return err
+	}
+	changed, repairErr := m.repairGeo(true)
+	if repairErr != nil {
+		return fmt.Errorf("%w，Geo 恢复失败: %v", err, repairErr)
+	}
+	if !changed {
+		return err
+	}
+	return m.reload(ctx)
+}
+
+func (m *Manager) reload(ctx context.Context) error {
 	m.mu.Lock()
 	secret := m.secret
 	running := m.running
@@ -193,7 +227,7 @@ func (m *Manager) ReloadConfig(ctx context.Context) error {
 }
 
 // UpdateGeo triggers mihomo's built-in POST /configs/geo endpoint.
-func (m *Manager) UpdateGeo(ctx context.Context) error {
+func (m *Manager) updateGeo(ctx context.Context) error {
 	m.mu.Lock()
 	secret := m.secret
 	running := m.running

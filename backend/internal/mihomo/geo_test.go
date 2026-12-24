@@ -1,0 +1,94 @@
+package mihomo
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestImageArchive(t *testing.T) {
+	archive := os.Getenv("GEO_TEST_ARCHIVE")
+	if archive == "" {
+		t.Skip("requires image database archive")
+	}
+	dir := t.TempDir()
+	m := NewManager("", dir, "")
+	m.geoArchive = archive
+	repair := func(want bool) {
+		t.Helper()
+		if changed, err := m.repairGeo(true); err != nil || changed != want {
+			t.Fatalf("changed=%v want=%v err=%v", changed, want, err)
+		}
+	}
+	repair(true)
+	repair(false)
+	for _, name := range geoNames {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ip := filepath.Join(dir, "geoip.dat")
+	if err := os.WriteFile(ip, []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var puts atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			http.Error(w, "download failed", 500)
+			return
+		}
+		if puts.Add(1) == 1 {
+			http.Error(w, "can't download GeoIP.dat: EOF", 400)
+		}
+	}))
+	defer s.Close()
+	m.controllerAddr = strings.TrimPrefix(s.URL, "http://")
+	m.running = true
+	if err := m.ReloadConfig(context.Background()); err != nil || puts.Load() != 2 {
+		t.Fatalf("reload count=%d err=%v", puts.Load(), err)
+	}
+	if err := os.Remove(filepath.Join(dir, "ASN.mmdb")); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"恢复", "保留"} {
+		msg, err := m.UpdateGeo(context.Background())
+		if err != nil || !strings.Contains(msg, want) {
+			t.Fatalf("expected %s, got %s, %v", want, msg, err)
+		}
+	}
+	// A damaged gzip trailer must prevent even a fully decoded entry from
+	// replacing the local database.
+	b, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[len(b)-8] ^= 1
+	m.geoArchive = filepath.Join(t.TempDir(), "broken.tar.gz")
+	if err := os.WriteFile(m.geoArchive, b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ip, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := m.repairGeo(true); changed || err == nil {
+		t.Fatal("damaged backup accepted")
+	}
+	if got, err := os.ReadFile(ip); err != nil || string(got) != "original" {
+		t.Fatal("damaged backup replaced original")
+	}
+}
+
+func TestRejectBrokenGeo(t *testing.T) {
+	for _, name := range geoNames {
+		for _, data := range [][]byte{nil, []byte("<html>error</html>"), {10, 6, 10, 1, 65}} {
+			if validGeo(name, data) {
+				t.Fatalf("accepted corrupt %s", name)
+			}
+		}
+	}
+}

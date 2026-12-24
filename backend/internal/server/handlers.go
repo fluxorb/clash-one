@@ -17,7 +17,7 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.0.0"
+const AppVersion = "v1.0.1"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())
@@ -67,7 +67,8 @@ func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGeoUpdate(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
-	if err := s.mihomo.UpdateGeo(r.Context()); err != nil {
+	warning, err := s.mihomo.UpdateGeo(r.Context())
+	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":         false,
 			"error":      err.Error(),
@@ -75,11 +76,13 @@ func (s *Server) handleGeoUpdate(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":         true,
-		"message":    "GeoIP / GeoSite 数据库更新成功",
-		"durationMs": time.Since(start).Milliseconds(),
-	})
+	result := map[string]any{"ok": warning == "", "durationMs": time.Since(start).Milliseconds()}
+	if warning != "" {
+		result["warning"] = warning
+	} else {
+		result["message"] = "Geo 数据库更新成功"
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {

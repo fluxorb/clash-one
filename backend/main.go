@@ -26,7 +26,7 @@ func main() {
 	dataDir := envOr("DATA_DIR", "/root/.config/mihomo")
 	mihomoBin := envOr("MIHOMO_BIN", "mihomo")
 	controllerAddr := envOr("MIHOMO_CONTROLLER", "127.0.0.1:9090")
-	webAddr := envOr("WEB_ADDR", ":8080")
+	webAddr := envOr("WEB_ADDR", ":7893")
 	webPassword := os.Getenv("WEB_PASSWORD")
 
 	st, err := store.New(dataDir)

@@ -95,10 +95,12 @@ async function restartCore() {
 
 async function updateGeo() {
   updatingGeo.value = true
-  const tid = toast.loading('正在更新 GeoIP / GeoSite 数据库，请稍候...')
+  const tid = toast.loading('正在更新 Geo 数据库，请稍候...')
   try {
     const res = await api.updateGeo()
-    if (res.ok) {
+    if (res.warning) {
+      toast.warning(res.warning, { id: tid, description: `耗时 ${res.durationMs}ms` })
+    } else if (res.ok) {
       toast.success(res.message || 'Geo 数据库更新成功', { id: tid, description: `耗时 ${res.durationMs}ms` })
     } else {
       toast.error('Geo 数据库更新失败', { id: tid, description: res.error })
@@ -222,7 +224,7 @@ onMounted(load)
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">软件版本</span>
-          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.0.0' }}</span>
+          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.0.1' }}</span>
         </div>
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">Mihomo 内核版本</span>
@@ -234,7 +236,7 @@ onMounted(load)
         <Button variant="outline" :disabled="updatingGeo" @click="updateGeo">
           <Loader2 v-if="updatingGeo" class="h-4 w-4 animate-spin" />
           <Database v-else class="h-4 w-4" />
-          更新 GeoIP / GeoSite
+          更新 Geo 数据库
         </Button>
         <Button variant="outline" :disabled="reloading" @click="reloadCore">
           <RefreshCw :class="['h-4 w-4', reloading && 'animate-spin']" />

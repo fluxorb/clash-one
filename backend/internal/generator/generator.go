@@ -135,11 +135,12 @@ func applyRuntimeSettings(cfg map[string]any, s store.Settings, controllerAddr s
 	delete(cfg, "global-client-fingerprint")
 
 	cfg["geodata-mode"] = true
+	const geoBase = "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/"
 	cfg["geox-url"] = map[string]any{
-		"geoip":   "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip-lite.dat",
-		"geosite": "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat",
-		"mmdb":    "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country-lite.mmdb",
-		"asn":     "https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb",
+		"geoip":   geoBase + "geoip.dat",
+		"geosite": geoBase + "geosite.dat",
+		"mmdb":    geoBase + "geoip.metadb",
+		"asn":     geoBase + "GeoLite2-ASN.mmdb",
 	}
 
 	cfg["profile"] = map[string]any{

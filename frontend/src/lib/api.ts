@@ -99,7 +99,7 @@ export const api = {
   systemStatus: () => request<SystemStatus>('/api/system/status'),
   reloadCore: () => request<{ ok: boolean; message?: string; error?: string; durationMs: number }>('/api/system/reload', { method: 'POST' }),
   restartCore: () => request<{ ok: boolean; message?: string; error?: string }>('/api/system/restart', { method: 'POST' }),
-  updateGeo: () => request<{ ok: boolean; message?: string; error?: string; durationMs: number }>('/api/system/geo-update', { method: 'POST' }),
+  updateGeo: () => request<{ ok: boolean; message?: string; warning?: string; error?: string; durationMs: number }>('/api/system/geo-update', { method: 'POST' }),
 
   // Profiles
   listProfiles: () => request<{ activeProfileId: string; profiles: Profile[] }>('/api/profiles'),
