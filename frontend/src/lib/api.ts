@@ -28,6 +28,7 @@ export interface Profile {
   sourceFormat?: string
   nodeCount: number
   userInfo?: SubscriptionInfo
+  sourceUsage?: (SubscriptionInfo & { name: string })[]
   lastUpdated?: string
   lastStatus: 'idle' | 'success' | 'error'
   lastError?: string

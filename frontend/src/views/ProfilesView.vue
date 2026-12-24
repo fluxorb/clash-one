@@ -25,7 +25,7 @@ import Badge from '@/components/ui/Badge.vue'
 import Switch from '@/components/ui/Switch.vue'
 import Dialog from '@/components/ui/Dialog.vue'
 import YamlEditor from '@/components/YamlEditor.vue'
-import { api, type PreviewResult, type Profile, type ProfileTemplate } from '@/lib/api'
+import { api, type PreviewResult, type Profile, type ProfileTemplate, type SubscriptionInfo } from '@/lib/api'
 import { cn, formatBytes, formatRelativeTime } from '@/lib/utils'
 
 const emit = defineEmits<{ (e: 'changed'): void }>()
@@ -35,13 +35,13 @@ const TEMPLATE_OPTIONS: Array<{ value: ProfileTemplate; label: string; shortLabe
     value: 'acl4ssr',
     label: 'ACL4SSR 增强版',
     shortLabel: 'ACL4SSR 增强版',
-    desc: '经典 Emoji 业务分流（AI / 流媒体 / 电报 / 微软 / 苹果 / 去广告），不按国家分组，面板清爽。',
+    desc: '按服务分流，支持流媒体、AI 和去广告',
   },
   {
     value: 'regional-auto',
-    label: '全球地区智能分流版',
+    label: '全球地区智能分流',
     shortLabel: '地区智能分流',
-    desc: '在 ACL4SSR 基础上增加香港/台湾/日本/新加坡/美国/欧洲等自动测速分组，自动隐藏空地区。',
+    desc: '按地区分组，自动测速并隐藏空分组',
   },
 ]
 
@@ -58,7 +58,6 @@ const editingId = ref<string | null>(null)
 const submitting = ref(false)
 const previewing = ref(false)
 const previewResult = ref<PreviewResult | null>(null)
-const useTemplateTouched = ref(false)
 const showAdvanced = ref(false)
 
 const form = reactive({
@@ -67,7 +66,7 @@ const form = reactive({
   type: 'remote' as 'remote' | 'local',
   url: '',
   rawContent: '',
-  useTemplate: false,
+  useTemplate: true,
   template: 'acl4ssr' as ProfileTemplate,
   prefix: '',
   userAgent: '',
@@ -139,14 +138,12 @@ async function loadProfiles() {
 
 function openCreate(type: 'remote' | 'local') {
   editingId.value = null
-  useTemplateTouched.value = false
   form.name = ''
   form.description = ''
   form.type = type
   form.url = ''
   form.rawContent = ''
-  // Local node import defaults to using local template; remote airport subscription defaults to off.
-  form.useTemplate = type === 'local'
+  form.useTemplate = true
   form.template = 'acl4ssr'
   form.prefix = ''
   form.userAgent = ''
@@ -165,9 +162,6 @@ function openCreate(type: 'remote' | 'local') {
 function handleTypeChange(nextType: 'remote' | 'local') {
   form.type = nextType
   if (!editingId.value) {
-    if (!useTemplateTouched.value) {
-      form.useTemplate = nextType === 'local'
-    }
     if (nextType === 'remote') {
       if (!form.updateInterval) form.updateInterval = 1440
       form.autoUpdate = true
@@ -177,15 +171,14 @@ function handleTypeChange(nextType: 'remote' | 'local') {
   }
 }
 
-function onUseTemplateToggle(val: boolean) {
-  useTemplateTouched.value = true
-  form.useTemplate = val
+function toggleAutoUpdate(enabled: boolean) {
+  if (enabled && !(form.updateInterval > 0)) form.updateInterval = 1440
+  form.autoUpdate = enabled
 }
 
 function openEdit(p: Profile) {
   closeContextMenu()
   editingId.value = p.id
-  useTemplateTouched.value = true
   form.name = p.name
   form.description = p.description || ''
   form.type = p.type
@@ -200,10 +193,10 @@ function openEdit(p: Profile) {
   form.useSystemProxy = !!p.useSystemProxy
   form.useCoreProxy = !!p.useCoreProxy
   form.allowInsecure = !!p.allowInsecure
-  form.autoUpdate = p.autoUpdate ?? (p.type === 'remote' && (p.updateInterval || 0) > 0)
+  form.autoUpdate = (p.autoUpdate ?? true) && form.updateInterval > 0
   form.activate = false
   previewResult.value = null
-  showAdvanced.value = !!(p.userAgent || p.useSystemProxy || p.useCoreProxy || p.allowInsecure)
+  showAdvanced.value = false
   modalOpen.value = true
 }
 
@@ -267,7 +260,7 @@ async function handlePreview() {
   const input = previewInput.value
   const options = previewOptions.value
   if (!input.trim()) {
-    toast.warning('请先填写订阅地址或节点内容')
+    toast.warning(form.type === 'local' ? '请粘贴节点链接' : '请填写订阅地址')
     return
   }
   previewing.value = true
@@ -297,7 +290,7 @@ async function handleSubmit() {
     return
   }
   if (form.type === 'local' && !editingId.value && !form.rawContent.trim()) {
-    toast.warning('请粘贴节点链接、订阅地址或配置内容')
+    toast.warning('请粘贴节点链接')
     return
   }
   submitting.value = true
@@ -486,10 +479,10 @@ function templateBadgeLabel(p: Profile) {
   return found ? found.shortLabel : 'ACL4SSR 增强版'
 }
 
-function usagePercent(p: Profile) {
-  if (!p.userInfo || !p.userInfo.total) return 0
-  const used = (p.userInfo.upload || 0) + (p.userInfo.download || 0)
-  return Math.min(100, Math.round((used / p.userInfo.total) * 100))
+function usagePercent(info: SubscriptionInfo) {
+  if (!info.total) return 0
+  const used = (info.upload || 0) + (info.download || 0)
+  return Math.max(0, Math.min(100, Math.round((used / info.total) * 100)))
 }
 
 function formatExpire(ts?: number) {
@@ -516,23 +509,20 @@ onBeforeUnmount(() => {
     <!-- Header -->
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-bold tracking-tight">订阅与节点配置</h1>
-        <p class="text-sm text-muted-foreground mt-1">
-          支持远程订阅与多协议节点链接本地解析 · 右键卡片可快速编辑配置或直接编辑源文件
-        </p>
+        <h1 class="text-2xl font-bold tracking-tight">配置管理</h1>
       </div>
       <div class="flex flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" :disabled="updatingAll" @click="handleRefreshAll">
           <RefreshCw :class="cn('h-4 w-4', updatingAll && 'animate-spin')" />
-          更新全部订阅
+          全部更新
         </Button>
         <Button variant="secondary" size="sm" @click="openCreate('local')">
           <ClipboardPaste class="h-4 w-4" />
-          粘贴节点导入
+          添加节点
         </Button>
         <Button size="sm" @click="openCreate('remote')">
           <Link2 class="h-4 w-4" />
-          导入订阅链接
+          添加订阅
         </Button>
       </div>
     </div>
@@ -542,18 +532,15 @@ onBeforeUnmount(() => {
       <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary mb-4">
         <Sparkles class="h-6 w-6" />
       </div>
-      <h3 class="text-base font-semibold">还没有任何订阅或节点</h3>
-      <p class="text-sm text-muted-foreground mt-1 max-w-md mx-auto">
-        两个入口都能混贴节点和订阅地址。「粘贴节点导入」保存本地快照，「导入订阅链接」保留来源，更新时保留手动节点。
-      </p>
+      <h3 class="text-base font-semibold">暂无配置</h3>
       <div class="mt-5 flex items-center justify-center gap-3">
         <Button @click="openCreate('remote')">
           <Link2 class="h-4 w-4" />
-          导入远程订阅
+          添加订阅
         </Button>
         <Button variant="outline" @click="openCreate('local')">
           <ClipboardPaste class="h-4 w-4" />
-          直接粘贴节点链接
+          添加节点
         </Button>
       </div>
     </Card>
@@ -567,7 +554,7 @@ onBeforeUnmount(() => {
         @contextmenu.prevent="openContextMenu($event, p)"
         :class="
           cn(
-            'group relative p-5 transition-all cursor-pointer hover:shadow-md select-none',
+          'group relative min-w-0 p-5 transition-all cursor-pointer hover:shadow-md select-none',
             p.id === activeId
               ? 'border-primary ring-2 ring-primary/20 bg-primary/[0.02]'
               : 'hover:border-primary/40'
@@ -586,8 +573,8 @@ onBeforeUnmount(() => {
               {{ p.description }}
             </p>
             <div class="flex flex-wrap items-center gap-1.5 mt-2">
-              <Badge variant="secondary">{{ formatLabel(p.sourceFormat) }}</Badge>
-              <Badge variant="outline">{{ p.nodeCount }} 节点</Badge>
+              <Badge variant="secondary">{{ p.type === 'local' ? '节点' : '订阅' }}</Badge>
+              <Badge variant="outline">{{ p.nodeCount }} 个节点</Badge>
               <Badge variant="outline">{{ templateBadgeLabel(p) }}</Badge>
             </div>
           </div>
@@ -634,8 +621,28 @@ onBeforeUnmount(() => {
           <div class="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
             <div
               class="h-full rounded-full bg-primary transition-all"
-              :style="{ width: `${usagePercent(p)}%` }"
+              :style="{ width: `${usagePercent(p.userInfo)}%` }"
             />
+          </div>
+        </div>
+
+        <div v-else-if="p.sourceUsage?.length" class="mt-4 max-h-72 overflow-y-auto space-y-4">
+          <div v-for="info in p.sourceUsage" :key="info.name" class="space-y-1.5 text-xs">
+            <div class="flex items-center justify-between gap-2">
+              <span class="truncate font-medium" :title="info.name">{{ info.name }}</span>
+              <span class="shrink-0 text-muted-foreground">
+                {{ info.expire > 0 ? formatExpire(info.expire) + ' 到期' : '未提供到期时间' }}
+              </span>
+            </div>
+            <template v-if="info.total > 0">
+              <div class="h-1.5 overflow-hidden rounded-full bg-secondary">
+                <div class="h-full rounded-full bg-primary transition-all" :style="{ width: `${usagePercent(info)}%` }" />
+              </div>
+              <div class="flex items-center justify-between text-muted-foreground tabular-nums">
+                <span>已用 {{ formatBytes(info.upload + info.download) }} / {{ formatBytes(info.total) }}</span>
+                <span>{{ usagePercent(info) }}%</span>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -650,7 +657,7 @@ onBeforeUnmount(() => {
               class="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium"
             >
               <CheckCircle2 class="h-3.5 w-3.5" />
-              更新成功
+              {{ canRefresh(p) ? '更新成功' : '导入成功' }}
               <span v-if="p.lastDurationMs" class="text-muted-foreground font-normal">({{ p.lastDurationMs }}ms)</span>
             </span>
             <span v-else-if="p.lastStatus === 'error'" class="inline-flex items-center gap-1 text-destructive font-medium">
@@ -737,7 +744,7 @@ onBeforeUnmount(() => {
     <!-- Create / Edit Config Dialog (Compact Clash Verge style) -->
     <Dialog
       v-model:open="modalOpen"
-      :title="editingId ? '编辑配置' : form.type === 'remote' ? '导入远程订阅' : '粘贴节点导入'"
+      :title="editingId ? '编辑配置' : form.type === 'remote' ? '添加订阅' : '添加节点'"
       class="max-w-xl"
     >
       <div class="space-y-3.5">
@@ -750,8 +757,8 @@ onBeforeUnmount(() => {
               @change="handleTypeChange(($event.target as HTMLSelectElement).value as 'remote' | 'local')"
               class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             >
-              <option value="remote">远程订阅（可聚合更新）</option>
-              <option value="local">本地快照（节点 / 订阅 / YAML）</option>
+              <option value="remote">订阅</option>
+              <option value="local">节点</option>
             </select>
           </div>
           <div class="space-y-1">
@@ -759,29 +766,7 @@ onBeforeUnmount(() => {
             <input
               v-model="form.name"
               type="text"
-              placeholder="例如：主机场 / 自建节点"
-              class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-        </div>
-
-        <!-- Row 2: Description + Prefix -->
-        <div class="grid gap-3 sm:grid-cols-2">
-          <div class="space-y-1">
-            <label class="text-xs font-medium text-muted-foreground">描述（可选）</label>
-            <input
-              v-model="form.description"
-              type="text"
-              placeholder="可选备注信息"
-              class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-            />
-          </div>
-          <div class="space-y-1">
-            <label class="text-xs font-medium text-muted-foreground">节点名前缀（可选）</label>
-            <input
-              v-model="form.prefix"
-              type="text"
-              placeholder="例如：[主] "
+              placeholder="请输入配置名称"
               class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
             />
           </div>
@@ -789,35 +774,34 @@ onBeforeUnmount(() => {
 
         <!-- Remote URL -->
         <div v-if="form.type === 'remote'" class="space-y-1">
-          <label class="text-xs font-medium text-muted-foreground">订阅地址和固定节点（每行一条，也可用 | 分隔）</label>
+          <label class="text-xs font-medium text-muted-foreground">订阅地址</label>
           <textarea
             v-model="form.url"
             rows="5"
-            placeholder="可混贴多个订阅地址和 vless://、trojan:// 等节点链接"
+            placeholder="请粘贴订阅地址，每行一个或使用 | 分隔"
             class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring resize-y"
           />
-          <p class="text-xs text-muted-foreground">{{ fixedOnly ? '当前只有固定节点，无需更新。添加订阅地址后可设置自动更新。' : '更新时只拉取订阅地址，固定节点始终保留。任一来源失败时沿用上次成功的配置。' }}</p>
+          <p class="text-xs text-muted-foreground">{{ fixedOnly ? '仅包含固定节点，无需更新' : '支持多订阅聚合，可混合添加节点链接' }}</p>
         </div>
 
         <!-- Local raw content -->
         <div v-else class="space-y-2">
           <div class="flex items-center justify-between">
-            <label class="text-xs font-medium text-muted-foreground">节点链接 / 订阅地址 / Base64 / Clash YAML</label>
+            <label class="text-xs font-medium text-muted-foreground">节点链接</label>
           </div>
           <textarea
             v-model="form.rawContent"
             rows="5"
-            placeholder="可混贴节点链接与订阅地址，每行一条或用 | 分隔。也可单独粘贴 Base64 或 Clash YAML。"
+            placeholder="请粘贴节点链接，每行一个或使用 | 分隔"
             class="w-full rounded-lg border border-input bg-background p-3 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
           />
 
-          <p class="text-xs text-muted-foreground">导入后仅保存本地快照。如需保留来源并定时更新，请选择远程订阅。</p>
+          <p class="text-xs text-muted-foreground">支持 VLESS、VMess、Trojan、SS、Hysteria2、TUIC、SOCKS5、HTTP(S)</p>
         </div>
         <div class="space-y-2">
-          <p class="text-xs text-muted-foreground">预览和导入会请求订阅地址。带端口且无路径、无查询参数的 HTTP(S) 地址默认按代理识别。可在地址前加 sub: 指定订阅，或加 proxy: 指定代理。</p>
           <Button variant="outline" size="sm" :disabled="previewing || !previewInput.trim()" @click="handlePreview">
             <Loader2 v-if="previewing" class="h-3.5 w-3.5 animate-spin" />
-            {{ previewing ? '正在解析…' : '预览节点' }}
+            {{ previewing ? '正在解析…' : '解析预览' }}
           </Button>
           <!-- Live preview box -->
           <div v-if="previewResult" class="rounded-lg border border-border bg-muted/40 p-2.5 text-xs space-y-2">
@@ -846,12 +830,11 @@ onBeforeUnmount(() => {
         <div class="rounded-lg border border-border px-3.5 py-2.5 space-y-2.5">
           <div class="flex items-center justify-between gap-3">
             <div>
-              <div class="text-sm font-medium">使用本地模板解析</div>
-              <div class="text-xs text-muted-foreground">
-                {{ aggregate ? '混合来源和固定节点使用本地分流规则' : '粘贴节点默认开启，单个远程订阅默认保留原规则' }}
-              </div>
+              <div class="text-sm font-medium">本地分流模板</div>
+              <div v-if="aggregate" class="text-xs text-muted-foreground">多来源或固定节点需使用本地分流模板</div>
+              <div v-else-if="!templateEnabled && form.type === 'remote'" class="text-xs text-muted-foreground">使用订阅自带的分流规则</div>
             </div>
-            <Switch :model-value="templateEnabled" :disabled="aggregate" @update:model-value="onUseTemplateToggle" />
+            <Switch :model-value="templateEnabled" :disabled="aggregate" aria-label="本地分流模板" @update:model-value="form.useTemplate = $event" />
           </div>
 
           <div v-if="templateEnabled" class="grid gap-2 sm:grid-cols-2 pt-0.5">
@@ -875,8 +858,21 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- Collapsible Advanced Options (Remote only, compact 2-column grid) -->
-        <div v-if="form.type === 'remote' && !fixedOnly" class="rounded-lg border border-border overflow-hidden">
+        <div v-if="form.type === 'remote' && !fixedOnly" class="rounded-lg border border-border px-3.5 py-2.5 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-sm font-medium">自动更新</span>
+            <Switch aria-label="自动更新" :model-value="form.autoUpdate" @update:model-value="toggleAutoUpdate" />
+          </div>
+          <label v-if="form.autoUpdate" class="flex items-center gap-2 text-xs text-muted-foreground">
+            更新间隔
+            <input v-model.number="form.updateInterval" type="number" min="0" max="43200"
+              class="ml-auto h-8 w-24 rounded-lg border border-input bg-background px-2 text-foreground"
+              @change="toggleAutoUpdate(form.updateInterval > 0)" />
+            分钟
+          </label>
+        </div>
+
+        <div class="rounded-lg border border-border overflow-hidden">
           <button
             type="button"
             @click="showAdvanced = !showAdvanced"
@@ -884,18 +880,37 @@ onBeforeUnmount(() => {
           >
             <span class="inline-flex items-center gap-1.5 font-medium text-foreground">
               <SlidersHorizontal class="h-3.5 w-3.5 text-muted-foreground" />
-              高级选项（UA / 超时 / 自动更新 / 代理）
+              高级设置
             </span>
             <span class="inline-flex items-center gap-1.5 text-muted-foreground">
-              <span>{{ form.httpTimeout || 25 }}s · {{ scheduled ? `${form.updateInterval}分钟自动更新` : '仅手动更新' }}</span>
               <component :is="showAdvanced ? ChevronDown : ChevronRight" class="h-3.5 w-3.5" />
             </span>
           </button>
 
           <div v-if="showAdvanced" class="border-t border-border bg-muted/20 p-3.5 space-y-3">
-            <div class="grid gap-3 sm:grid-cols-3">
-              <div class="space-y-1 sm:col-span-3">
-                <label class="text-xs font-medium text-muted-foreground">User Agent</label>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div class="space-y-1">
+                <label class="text-xs font-medium text-muted-foreground">配置描述</label>
+                <input
+                  v-model="form.description"
+                  type="text"
+                  placeholder="可选备注信息"
+                  class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+              <div class="space-y-1">
+                <label class="text-xs font-medium text-muted-foreground">节点名前缀</label>
+                <input
+                  v-model="form.prefix"
+                  type="text"
+                  placeholder="例如：[主] "
+                  class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+            </div>
+            <div v-if="form.type === 'remote' && !fixedOnly" class="grid gap-3 sm:grid-cols-3">
+              <div class="space-y-1 sm:col-span-2">
+                <label class="text-xs font-medium text-muted-foreground">请求标识（User-Agent）</label>
                 <input
                   v-model="form.userAgent"
                   type="text"
@@ -920,27 +935,10 @@ onBeforeUnmount(() => {
                   </span>
                 </div>
               </div>
-
-              <div class="space-y-1 sm:col-span-2">
-                <label class="text-xs font-medium text-muted-foreground">更新间隔（0 表示仅手动更新）</label>
-                <div class="relative">
-                  <input
-                    v-model.number="form.updateInterval"
-                    type="number"
-                    min="0"
-                    max="43200"
-                    placeholder="1440"
-                    class="flex h-9 w-full rounded-lg border border-input bg-background pl-3 pr-11 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-                  />
-                  <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
-                    分钟
-                  </span>
-                </div>
-              </div>
             </div>
 
-            <!-- 2x2 switches grid -->
-            <div class="grid gap-x-5 gap-y-2.5 sm:grid-cols-2 pt-1">
+            <!-- Network settings -->
+            <div v-if="form.type === 'remote' && !fixedOnly" class="grid gap-x-5 gap-y-2.5 sm:grid-cols-2 pt-1">
               <div class="flex items-center justify-between">
                 <span class="text-xs">使用系统代理更新</span>
                 <Switch v-model="form.useSystemProxy" />
@@ -953,19 +951,19 @@ onBeforeUnmount(() => {
                 <span class="text-xs">允许无效证书（危险）</span>
                 <Switch v-model="form.allowInsecure" />
               </div>
-              <div class="flex items-center justify-between">
-                <span class="text-xs">允许自动更新</span>
-                <Switch :model-value="scheduled" :disabled="!(Number(form.updateInterval) > 0)" @update:model-value="form.autoUpdate = $event" />
-              </div>
             </div>
           </div>
         </div>
 
+        <div v-if="!editingId" class="flex items-center justify-between px-1 text-sm">
+          导入后立即启用
+          <Switch aria-label="导入后立即启用" v-model="form.activate" />
+        </div>
         <div class="flex justify-end gap-2 pt-1">
           <Button variant="outline" @click="modalOpen = false">取消</Button>
           <Button :disabled="submitting" @click="handleSubmit">
             <Loader2 v-if="submitting" class="h-4 w-4 animate-spin" />
-            {{ editingId ? '保存' : '解析并导入' }}
+            {{ editingId ? '保存' : '确认添加' }}
           </Button>
         </div>
       </div>

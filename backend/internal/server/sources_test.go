@@ -34,6 +34,67 @@ func TestSourceKinds(t *testing.T) {
 	}
 }
 
+func TestSourceUsage(t *testing.T) {
+	var s Server
+	ctx := context.Background()
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fail" {
+			http.Error(w, "down", 503)
+			return
+		}
+		if r.URL.Path != "/empty" {
+			w.Header().Set("Subscription-Userinfo", "upload=10;download=20;total=100;expire=1900000000")
+		}
+		switch r.URL.Path {
+		case "/a", "/b":
+			w.Header().Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte("机场")))
+			w.Header().Set("Content-Disposition", "attachment; filename=ignored.yaml")
+		case "/c":
+			w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''Test%20Feed.yaml")
+		}
+		fmt.Fprint(w, "socks5://example.org:1080#node")
+	}))
+	defer h.Close()
+	p := store.Profile{Type: "remote", URL: h.URL + "/a#我的机场"}
+	fetch := func() {
+		t.Helper()
+		if _, err := s.fetchRemoteProfile(ctx, &p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fetch()
+	if p.UserInfo == nil || len(p.SourceUsage) != 0 {
+		t.Fatal("single subscription changed")
+	}
+	p.URL += "|socks5://example.org:1080#fixed"
+	fetch()
+	if p.UserInfo == nil || p.UserInfo.Total != 100 {
+		t.Fatal("fixed nodes hid the quota")
+	}
+	for _, suffix := range []string{"/b", "/a#duplicate", "/c", "/d?token=test", "/e", "/empty"} {
+		p.URL += "|" + h.URL + suffix
+	}
+	fetch()
+	want := []string{"我的机场", "机场", "Test Feed", "127.0.0.1", "127.0.0.1 (2)"}
+	if p.UserInfo != nil || len(p.SourceUsage) != len(want) {
+		t.Fatal(p.SourceUsage)
+	}
+	for i, u := range p.SourceUsage {
+		if u.Name != want[i] || u.Upload+u.Download != 30 || u.Total != 100 || u.Expire != 1900000000 {
+			t.Fatal(i, u)
+		}
+	}
+	p.URL = h.URL + "/b|" + h.URL + "/fail"
+	if _, err := s.fetchRemoteProfile(ctx, &p); err == nil || len(p.SourceUsage) != len(want) || p.SourceUsage[0].Name != want[0] {
+		t.Fatal("failed refresh overwrote usage")
+	}
+	p.URL = h.URL + "/empty"
+	fetch()
+	if p.UserInfo != nil || len(p.SourceUsage) != 0 {
+		t.Fatal("stale usage after source change")
+	}
+}
+
 func TestMixedImport(t *testing.T) {
 	var s Server
 	ctx := context.Background()

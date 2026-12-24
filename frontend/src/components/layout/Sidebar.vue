@@ -33,7 +33,7 @@ const emit = defineEmits<{
 
 const navItems: Array<{ id: NavTab; label: string; icon: any }> = [
   { id: 'proxies', label: '代理', icon: Globe },
-  { id: 'profiles', label: '订阅配置', icon: FileCode2 },
+  { id: 'profiles', label: '配置管理', icon: FileCode2 },
   { id: 'connections', label: '连接', icon: Activity },
   { id: 'rules', label: '规则', icon: Shield },
   { id: 'logs', label: '日志', icon: ScrollText },

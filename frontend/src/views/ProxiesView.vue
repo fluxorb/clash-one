@@ -182,7 +182,7 @@ onMounted(loadProxies)
     <Card v-if="!loading && groups.length === 0" class="p-10 text-center text-muted-foreground">
       <Wifi class="mx-auto h-8 w-8 mb-3 opacity-50" />
       <div class="font-medium text-foreground">暂无可用代理组</div>
-      <div class="text-xs mt-1">请先在「订阅配置」中导入订阅或节点，并确保 mihomo 内核已启动。</div>
+      <div class="text-xs mt-1">请先在「配置管理」中添加节点或订阅，并确保 mihomo 内核已启动。</div>
     </Card>
 
     <!-- Proxy Groups -->

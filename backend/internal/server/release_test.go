@@ -190,7 +190,7 @@ func TestMihomoRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	unchanged, _ := st.GetProfile(fixed.ID)
-	if fixed != unchanged {
+	if !fixed.Equal(unchanged) {
 		t.Fatal("fixed profile rewritten")
 	}
 	if matches, _ := filepath.Glob(filepath.Join(dir, ".candidate-*")); len(matches) > 0 {

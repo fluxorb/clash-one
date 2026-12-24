@@ -17,7 +17,7 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.2.0"
+const AppVersion = "v1.3.0"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())
@@ -183,8 +183,8 @@ func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Local node import defaults to using local template; remote subscription defaults to preserving airport rules.
-	useTpl := req.Type == "local"
+	// New profiles default to the local template unless explicitly disabled.
+	useTpl := true
 	if req.UseTemplate != nil {
 		useTpl = *req.UseTemplate
 	}
@@ -481,7 +481,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"settings": next.Settings, "reloadOk": true})
 }
 
-func (s *Server) fetchOne(ctx context.Context, p *store.Profile) (*parser.ParseResult, error) {
+func (s *Server) fetchOne(ctx context.Context, p *store.Profile, title *string) (*parser.ParseResult, error) {
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.URL, nil)
 	if err != nil {
@@ -566,8 +566,9 @@ func (s *Server) fetchOne(ctx context.Context, p *store.Profile) (*parser.ParseR
 	p.LastStatus = "success"
 	p.LastError = ""
 	p.LastDuration = time.Since(start).Milliseconds()
-	if ui := parseSubscriptionUserInfo(resp.Header.Get("Subscription-Userinfo")); ui != nil {
-		p.UserInfo = ui
+	p.UserInfo = parseSubscriptionUserInfo(resp.Header.Get("Subscription-Userinfo"))
+	if title != nil {
+		*title = subscriptionTitle(resp.Header)
 	}
 	return parsed, nil
 }

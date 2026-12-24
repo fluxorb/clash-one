@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 )
@@ -15,6 +16,11 @@ type SubscriptionInfo struct {
 	Download int64 `json:"download"`
 	Total    int64 `json:"total"`
 	Expire   int64 `json:"expire"`
+}
+
+type SourceUsage struct {
+	Name string `json:"name"`
+	SubscriptionInfo
 }
 
 // Built-in local template identifiers.
@@ -45,6 +51,7 @@ type Profile struct {
 	SourceFormat   string            `json:"sourceFormat,omitempty"` // "clash-yaml" | "uri-list" | "base64"
 	NodeCount      int               `json:"nodeCount"`
 	UserInfo       *SubscriptionInfo `json:"userInfo,omitempty"`
+	SourceUsage    []SourceUsage     `json:"sourceUsage,omitempty"`
 	LastUpdated    *time.Time        `json:"lastUpdated,omitempty"`
 	LastStatus     string            `json:"lastStatus"` // "idle" | "success" | "error"
 	LastError      string            `json:"lastError,omitempty"`
@@ -225,13 +232,17 @@ func (s *Store) UpsertProfile(p Profile) error {
 	return s.saveLocked()
 }
 
+func (p Profile) Equal(other Profile) bool {
+	return reflect.DeepEqual(p, other)
+}
+
 // A slow refresh must not undo a concurrent edit to the source list or
 // recreate a deleted profile. Both snapshots originate in this store.
 func (s *Store) SaveRefresh(before, after Profile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, current := range s.state.Profiles {
-		if current.ID == after.ID && current == before {
+		if current.ID == after.ID && current.Equal(before) {
 			s.state.Profiles[i] = after
 			if err := s.saveLocked(); err != nil {
 				s.state.Profiles[i] = current

@@ -166,4 +166,13 @@ func TestMixedSourceLifecycle(t *testing.T) {
 	if hits.Load() != 0 {
 		t.Fatal("node-only import accessed subscription")
 	}
+	payload := map[string]any{"type": "remote", "url": feed.URL + "/a"}
+	if !call("POST", "", payload).Profile.UseTemplate {
+		t.Fatal("new subscription should default to the local template")
+	}
+	payload["useTemplate"] = false
+	original := call("POST", "", payload).Profile
+	if original.UseTemplate || call("POST", "/"+original.ID+"/update", nil).Profile.UseTemplate {
+		t.Fatal("explicit template opt-out must survive a refresh")
+	}
 }

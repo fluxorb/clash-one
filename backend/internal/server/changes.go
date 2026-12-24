@@ -65,7 +65,7 @@ func (s *Server) saveProfile(ctx context.Context, before *store.Profile, p *stor
 	} else {
 		found := false
 		for i, current := range next.Profiles {
-			if current == *before {
+			if current.Equal(*before) {
 				next.Profiles[i] = *p
 				found = true
 				break

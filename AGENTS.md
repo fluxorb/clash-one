@@ -4,7 +4,7 @@
 基于 `metacubex/mihomo:latest` 官方镜像构建的单容器一体代理管理方案（专为 Docker / NAS 场景打造，开源协议 **GPL-3.0**），提供接近桌面端 **Clash Verge** 的 Web 管理体验，并针对纯内核面板的痛点做以下增强：
 1. **内置多协议节点解析与订阅转换**：支持直接粘贴单条/多条节点链接（`vless://`、`vmess://`、`trojan://`、`ss://`、`hysteria2://`、`hy2://`、`tuic://`、`socks5://`、`http://`）、Base64 订阅与 Clash YAML 自动识别，无需借助外部在线转换网站。
 2. **订阅更新与配置重载实时反馈**：更新订阅时展示实时进度、成功/失败具体原因、耗时、节点数量与 `subscription-userinfo`（流量/到期时间），支持右键菜单编辑配置与在线语法高亮 YAML 编辑器（行号/缩略图/一键全屏），保存或切换配置后自动热重载 `mihomo`。
-3. **内置分流与多模板引擎**：基于 Mihomo 原生 `GEOSITE / GEOIP` + `include-all` 动态过滤，内置「ACL4SSR 增强版（不按国家分组）」与「全球地区智能分流版（按国家/地区自动测速分组，自动隐藏空地区）」两套轻量模板，也支持保留原订阅规则（粘贴节点默认开启本地模板，远程机场订阅默认关闭）。
+3. **内置分流与多模板引擎**：基于 Mihomo 原生 `GEOSITE / GEOIP` + `include-all` 动态过滤，内置「ACL4SSR 增强版」与「全球地区智能分流」。新建节点和订阅均默认开启 ACL4SSR 增强版。单个订阅可关闭本地模板以保留原有分流规则，混合来源统一使用本地模板。编辑已有配置保留原选择。
 
 技术栈：
 - **底层内核**：`metacubex/mihomo:latest`
@@ -12,6 +12,8 @@
 - **管理前端**：Vue 3 + Vite + TypeScript + Tailwind CSS v4 + shadcn-vue 风格组件（Reka UI + Lucide + vue-sonner，默认中文界面）
 
 ## 开发环境
+
+- 聚合订阅的流量数据按来源保存到 `sourceUsage`，单订阅沿用 `userInfo`。更新成功后整批替换，失败保留上次数据。已有聚合配置需成功刷新一次才会显示。名称依次取链接备注、Profile-Title、Content-Disposition 文件名、主机名、编号，地址片段不参与请求和去重。
 - 本地已验证工具链：Go `1.27.0`、Node `v26.2.0`、npm `11.13.0`、Docker `29.8.0`。
 - 环境变量：复制 `.env.example` 为 `.env`（已加入 `.gitignore`，禁止提交真实密码或密钥）。
   - `WEB_PASSWORD`：可选，设置后开启 Web 管理面板登录密码保护；留空为局域网免密访问（公网部署务必设置）。
@@ -27,7 +29,7 @@
 - Docker 一键构建并启动：`docker compose up -d --build`
 
 ## 版本规范与云端双发流程
-- 采用语义化版本号 `v主版本.次版本.修订号`（当前源码版本 `v1.2.0`，版本号维护在 `backend/internal/server/handlers.go` 的 `AppVersion` 常量）。
+- 采用语义化版本号 `v主版本.次版本.修订号`（当前源码版本 `v1.3.0`，版本号维护在 `backend/internal/server/handlers.go` 的 `AppVersion` 常量）。
 - 每次提交前，必须在 `docs/changelogs/YYYY-MM.md` 中追加带时间戳的变更记录。
 - **GitHub 仓库与匿名提交约定**：
   - 官方仓库：`https://github.com/fluxorb/clash-one`（Public，遵循根目录 `LICENSE` GNU GPL-3.0）。

@@ -33,7 +33,7 @@ COPY --from=mihomo-base --exclude=root/.config/mihomo / /
 VOLUME ["/config"]
 COPY --from=geo-builder /geo-backup.tar.gz /opt/clash-one/geo-backup.tar.gz
 LABEL org.opencontainers.image.title="Clash One" \
-      org.opencontainers.image.version="v1.2.0" \
+      org.opencontainers.image.version="v1.3.0" \
       org.opencontainers.image.source="https://github.com/fluxorb/clash-one" \
       org.opencontainers.image.description="All-in-one Docker/NAS Web dashboard & local subscription manager powered by Mihomo" \
       org.opencontainers.image.licenses="GPL-3.0"

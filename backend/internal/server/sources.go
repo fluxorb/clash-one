@@ -23,6 +23,7 @@ var linkStart = regexp.MustCompile(`(?i)^(?:sub:|proxy:)?[a-z][a-z0-9+.-]*://`)
 type source struct {
 	value  string
 	remote bool
+	remark string
 }
 
 func splitSources(raw string) ([]source, error) {
@@ -47,6 +48,7 @@ func splitSources(raw string) ([]source, error) {
 			return nil, fmt.Errorf("订阅地址仅支持 HTTP 和 HTTPS，请每行填写一个地址")
 		}
 		remote := false
+		remark := ""
 		if web {
 			u, err := url.Parse(line)
 			if err != nil || u.Hostname() == "" {
@@ -54,6 +56,7 @@ func splitSources(raw string) ([]source, error) {
 			}
 			remote = forceSub || (!forceProxy && (u.Port() == "" || u.RawQuery != "" || (u.Path != "" && u.Path != "/")))
 			if remote {
+				remark = strings.TrimSpace(u.Fragment)
 				u.Fragment = ""
 				line = u.String()
 				if seen[line] {
@@ -65,7 +68,7 @@ func splitSources(raw string) ([]source, error) {
 				}
 			}
 		}
-		out = append(out, source{line, remote})
+		out = append(out, source{line, remote, remark})
 	}
 	return out, nil
 }
@@ -109,9 +112,9 @@ func (s *Server) fetchRemoteProfile(ctx context.Context, p *store.Profile) ([]st
 		case len(sources) == 1 && sources[0].remote:
 			tmp := *p
 			tmp.URL = sources[0].value
-			tmp.UserInfo = nil
+			tmp.SourceUsage = nil
 			var result *parser.ParseResult
-			result, err = s.fetchOne(ctx, &tmp)
+			result, err = s.fetchOne(ctx, &tmp, nil)
 			if err == nil {
 				warnings = result.Warnings
 				tmp.URL = p.URL
@@ -135,6 +138,9 @@ func (s *Server) mergeSources(ctx context.Context, p *store.Profile, sources []s
 	var nodes []map[string]any
 	var warnings []string
 	var fixed []bool
+	var usage []store.SourceUsage
+	names := map[string]bool{}
+	remoteCount := 0
 	total := 0
 	for i, src := range sources {
 		part := *p
@@ -144,9 +150,17 @@ func (s *Server) mergeSources(ctx context.Context, p *store.Profile, sources []s
 		var err error
 		if src.remote {
 			part.URL = src.value
-			result, err = s.fetchOne(ctx, &part)
+			var title string
+			result, err = s.fetchOne(ctx, &part, &title)
 			if err != nil {
 				return nil, fmt.Errorf("第 %d 个来源：%w", i+1, err)
+			}
+			remoteCount++
+			if p.Type == "remote" {
+				name := src.displayName(title, remoteCount, names)
+				if info := part.UserInfo; info != nil && (info.Total > 0 || info.Expire > 0) {
+					usage = append(usage, store.SourceUsage{Name: name, SubscriptionInfo: *info})
+				}
 			}
 		} else {
 			node, parseErr := parser.ParseSingleURI(src.value)
@@ -184,6 +198,11 @@ func (s *Server) mergeSources(ctx context.Context, p *store.Profile, sources []s
 	p.NodeCount = len(nodes)
 	p.UseTemplate = true
 	p.UserInfo = nil
+	p.SourceUsage = usage
+	if remoteCount == 1 && len(usage) == 1 {
+		p.UserInfo = &usage[0].SubscriptionInfo
+		p.SourceUsage = nil
+	}
 	p.LastStatus = "success"
 	p.LastError = ""
 	p.LastUpdated = &now
