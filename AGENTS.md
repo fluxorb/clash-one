@@ -29,7 +29,8 @@
 - Docker 一键构建并启动：`docker compose up -d --build`
 
 ## 版本规范与云端双发流程
-- 采用语义化版本号 `v主版本.次版本.修订号`（当前源码版本 `v1.3.0`，版本号维护在 `backend/internal/server/handlers.go` 的 `AppVersion` 常量）。
+- 采用语义化版本号 `v主版本.次版本.修订号`（当前源码版本 `v1.3.1`，版本号维护在 `backend/internal/server/handlers.go` 的 `AppVersion` 常量）。
+- 界面提示统一使用 `frontend/src/lib/toast.ts`。vue-sonner 2.1.0 复用加载提示的 ID 会沿用初始计时，异步操作结束后应关闭加载提示并单独显示结果。
 - 每次提交前，必须在 `docs/changelogs/YYYY-MM.md` 中追加带时间戳的变更记录。
 - **GitHub 仓库与匿名提交约定**：
   - 官方仓库：`https://github.com/fluxorb/clash-one`（Public，遵循根目录 `LICENSE` GNU GPL-3.0）。

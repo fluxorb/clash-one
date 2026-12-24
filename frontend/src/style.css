@@ -81,6 +81,22 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
 }
 
+[data-sonner-toaster][data-sonner-theme] {
+  --normal-bg: var(--card);
+  --normal-text: var(--card-foreground);
+  --normal-border: var(--border);
+}
+
+[data-sonner-toast][data-styled='true'] {
+  border-radius: var(--radius);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 10%);
+}
+
+[data-sonner-toast][data-type='success'] [data-icon] { color: #16a34a; }
+[data-sonner-toast][data-type='info'] [data-icon] { color: #3b82f6; }
+[data-sonner-toast][data-type='warning'] [data-icon] { color: #f97316; }
+[data-sonner-toast][data-type='error'] [data-icon] { color: #ef4444; }
+
 /* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

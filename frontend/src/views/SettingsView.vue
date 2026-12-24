@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { toast } from 'vue-sonner'
+import { toast } from '@/lib/toast'
 import { Copy, Database, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
@@ -99,15 +99,16 @@ async function updateGeo() {
   try {
     const res = await api.updateGeo()
     if (res.warning) {
-      toast.warning(res.warning, { id: tid, description: `耗时 ${res.durationMs}ms` })
+      toast.warning(res.warning, { description: `耗时 ${res.durationMs}ms` })
     } else if (res.ok) {
-      toast.success(res.message || 'Geo 数据库更新成功', { id: tid, description: `耗时 ${res.durationMs}ms` })
+      toast.success(res.message || 'Geo 数据库更新成功', { description: `耗时 ${res.durationMs}ms` })
     } else {
-      toast.error('Geo 数据库更新失败', { id: tid, description: res.error })
+      toast.error('Geo 数据库更新失败', { description: res.error })
     }
   } catch (e: any) {
-    toast.error('Geo 更新异常', { id: tid, description: e.message })
+    toast.error('Geo 更新异常', { description: e.message })
   } finally {
+    toast.dismiss(tid)
     updatingGeo.value = false
   }
 }
@@ -224,7 +225,7 @@ onMounted(load)
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">软件版本</span>
-          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.3.0' }}</span>
+          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.3.1' }}</span>
         </div>
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">Mihomo 内核版本</span>

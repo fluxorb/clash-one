@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { toast } from 'vue-sonner'
+import { toast } from '@/lib/toast'
 import {
   CheckCircle2,
   ChevronDown,
@@ -387,19 +387,19 @@ async function handleRefresh(p: Profile) {
     const res = await api.refreshProfile(p.id)
     await loadProfiles()
     if (!res.ok) {
-      toast.error(`「${p.name}」更新失败`, { id: tid, description: res.error || '未知错误' })
+      toast.error(`「${p.name}」更新失败`, { description: res.error || '未知错误' })
     } else if (res.reloadOk === false) {
-      toast.warning(`「${p.name}」拉取成功，但热重载失败`, { id: tid, description: res.reloadError })
+      toast.warning(`「${p.name}」拉取成功，但热重载失败`, { description: res.reloadError })
     } else {
       toast.success(`「${p.name}」更新成功`, {
-        id: tid,
         description: res.message || `共 ${res.profile.nodeCount} 个节点（耗时 ${res.durationMs}ms）`,
       })
     }
     emit('changed')
   } catch (e: any) {
-    toast.error(`「${p.name}」更新异常`, { id: tid, description: e.message })
+    toast.error(`「${p.name}」更新异常`, { description: e.message })
   } finally {
+    toast.dismiss(tid)
     updatingMap[p.id] = false
   }
 }

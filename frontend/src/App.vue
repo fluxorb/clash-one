@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import { Toaster, toast } from 'vue-sonner'
+import { Toaster } from 'vue-sonner'
+import { toast } from '@/lib/toast'
 import { Lock } from 'lucide-vue-next'
 import Sidebar, { type NavTab } from '@/components/layout/Sidebar.vue'
 import Button from '@/components/ui/Button.vue'
@@ -84,7 +85,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <Toaster position="top-right" rich-colors :theme="dark ? 'dark' : 'light'" />
+  <Toaster position="bottom-right" expand :visible-toasts="3" :gap="10" :theme="dark ? 'dark' : 'light'" />
 
   <!-- Login Gate (only when WEB_PASSWORD is set) -->
   <div v-if="authRequired && !authenticated" class="flex min-h-screen items-center justify-center bg-background p-4">
