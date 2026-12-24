@@ -23,6 +23,7 @@ export interface Profile {
   useCoreProxy?: boolean
   allowInsecure?: boolean
   autoUpdate?: boolean
+  fixedOnly?: boolean
   rawContent?: string
   sourceFormat?: string
   nodeCount: number
@@ -103,8 +104,8 @@ export const api = {
 
   // Profiles
   listProfiles: () => request<{ activeProfileId: string; profiles: Profile[] }>('/api/profiles'),
-  previewContent: (content: string, prefix = '') =>
-    request<PreviewResult>('/api/profiles/preview', { method: 'POST', body: JSON.stringify({ content, prefix }) }),
+  previewContent: (content: string, options: Partial<Profile>) =>
+    request<PreviewResult>('/api/profiles/preview', { method: 'POST', body: JSON.stringify({ content, ...options }) }),
   createProfile: (payload: {
     name: string
     description?: string

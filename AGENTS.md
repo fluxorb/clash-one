@@ -27,7 +27,7 @@
 - Docker 一键构建并启动：`docker compose up -d --build`
 
 ## 版本规范与云端双发流程
-- 采用语义化版本号 `v主版本.次版本.修订号`（当前源码版本 `v1.1.0`，版本号维护在 `backend/internal/server/handlers.go` 的 `AppVersion` 常量）。
+- 采用语义化版本号 `v主版本.次版本.修订号`（当前源码版本 `v1.2.0`，版本号维护在 `backend/internal/server/handlers.go` 的 `AppVersion` 常量）。
 - 每次提交前，必须在 `docs/changelogs/YYYY-MM.md` 中追加带时间戳的变更记录。
 - **GitHub 仓库与匿名提交约定**：
   - 官方仓库：`https://github.com/fluxorb/clash-one`（Public，遵循根目录 `LICENSE` GNU GPL-3.0）。
@@ -39,6 +39,13 @@
   - 仅推送 v* 标签触发发布，版本标签和 latest 使用同一构建。保留提交历史。
 
 ## 常见问题
+- v1.2.0 在隔离容器中设置 `MIHOMO_TEST_BIN=/mihomo` 运行 `TestMihomoRelease`，实测内核 v1.19.35。覆盖错误协议拒绝、手动与定时更新失败反馈、写盘失败回滚、非活动配置预检、同名节点实际出口类型、前缀引用、零间隔和纯固定节点跳过。测试使用临时目录和回环端口 19090。
+- 活动配置通过内核加载候选文件后再替换 config.yaml、提交 state.json。非活动配置通过内核 -t 校验。缺少内核时仍可预览，提交配置需要可用的内核。
+- 两个入口都接受订阅和节点混贴。远程配置的 `Profile.URL` 存原始来源列表，其中可能包含节点凭据，不要输出到日志。`RawContent` 存上次可用的快照。持久添加节点请用「编辑配置」改来源列表，「编辑文件」只改快照。手动和定时刷新均从来源列表重新生成快照，使用 `SaveRefresh` 防止慢请求覆盖并发编辑。
+- 复测混合导入可运行 `go -C backend test -count=1 -run TestMixedSourceLifecycle -v ./internal/server`（需要嵌入资源）。已用 Mihomo v1.19.35 断网加载导入、手动更新、定时更新、部分来源失败和恢复后的配置，五次热重载均返回 HTTP 204，两个固定节点都保留。
+- 节点导入和订阅聚合统一从 `backend/internal/server/sources.go` 处理用户输入。粘贴导入保留节点快照，远程订阅保留来源列表并支持刷新。不要在底层解析器或配置生成器中递归下载链接。聚合测试使用本地 httptest 服务，禁止在仓库中记录真实订阅地址和节点凭据。
+- Mihomo v1.19.35 实测 VLESS REALITY 直贴需要保留链接显式指定的 `support-x25519mlkem768`，对应 `reality-opts` 下的同名布尔字段。缺失时保持内核默认。对照测试应固定同一节点和探测地址，分别验证订阅配置及分享链接。
+- v1.1.0 持久化实测通过（2026-12-24，Docker Desktop linux/amd64）。保留完整的宿主机数据目录并挂载到 `/config`，其中 `state.json` 保存订阅内容、当前配置和设置，`cache.db` 用于恢复策略组手选节点。复测时先在「节点选择」选中非默认节点，再删除容器并断网重建，核对 `/api/profiles`、`/api/settings` 以及 `/api/mihomo/proxies` 中策略组的 `now`。只备份生成的 `config.yaml` 无法保留完整状态。
 - 复测离线恢复时使用 --network none 和独立空目录挂载 /config。导入本地节点后，用损坏的测试文件替换 geoip.dat 并重新加载同一份配置。核对磁盘文件与原文件的 SHA-256，避免内核缓存掩盖损坏。正常重载按文件标识、大小和修改时间复用校验结果，启动和更新时全量检查。
 - 挂载空数据目录会遮住原镜像的 Geo 文件。构建时将 geoip.dat、geosite.dat、geoip.metadb 和 ASN.mmdb 打包到 `/opt/clash-one/geo-backup.tar.gz`。启动、更新和重载时由 `backend/internal/mihomo/geo.go` 检查并按需恢复。恢复失败时检查数据目录写权限、磁盘空间和备份完整性。
 - 测试真实备份时将 `GEO_TEST_ARCHIVE` 设为压缩包绝对路径，再执行 `go -C backend test -count=1 ./internal/mihomo`。MetaDB 的描述字段可为空，严格的 MaxMind Verify 会误判，使用读取元数据和查询测试代替。

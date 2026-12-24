@@ -175,11 +175,15 @@ func (m *Manager) Restart() error {
 func (m *Manager) ReloadConfig(ctx context.Context) error {
 	m.geoMu.Lock()
 	defer m.geoMu.Unlock()
+	return m.reloadChecked(ctx, m.ConfigPath())
+}
+
+func (m *Manager) reloadChecked(ctx context.Context, path string) error {
 	// The core may serve cached rules even if the disk file is corrupt.
 	if _, err := m.repairGeo(false); err != nil {
 		return fmt.Errorf("重载前检查或恢复 Geo 数据库失败: %w", err)
 	}
-	err := m.reload(ctx)
+	err := m.reloadPath(ctx, path)
 	if err == nil || ctx.Err() != nil || !geoFailure(err) {
 		return err
 	}
@@ -190,20 +194,24 @@ func (m *Manager) ReloadConfig(ctx context.Context) error {
 	if !changed {
 		return err
 	}
-	return m.reload(ctx)
+	return m.reloadPath(ctx, path)
 }
 
 func (m *Manager) reload(ctx context.Context) error {
+	return m.reloadPath(ctx, m.ConfigPath())
+}
+
+func (m *Manager) reloadPath(ctx context.Context, path string) error {
 	m.mu.Lock()
 	secret := m.secret
 	running := m.running
 	m.mu.Unlock()
 
 	if !running {
-		return errors.New("mihomo 内核当前未运行（配置已保存，启动内核后自动生效）")
+		return errors.New("mihomo 内核当前未运行")
 	}
 
-	payload, _ := json.Marshal(map[string]string{"path": m.ConfigPath()})
+	payload, _ := json.Marshal(map[string]string{"path": path})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, fmt.Sprintf("http://%s/configs?force=true", m.controllerAddr), bytes.NewReader(payload))
 	if err != nil {
 		return err

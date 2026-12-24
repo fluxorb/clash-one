@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -18,6 +19,8 @@ import (
 )
 
 type Server struct {
+	changeMu    sync.Mutex // serialize validation, kernel application and state publication
+	applyConfig func(context.Context, []byte, bool, func() error) error
 	store       *store.Store
 	mihomo      *mihomo.Manager
 	webPassword string
@@ -53,6 +56,7 @@ func New(st *store.Store, mgr *mihomo.Manager, webPassword string) *Server {
 	}
 
 	s := &Server{
+		applyConfig: mgr.ApplyCandidate,
 		store:       st,
 		mihomo:      mgr,
 		webPassword: strings.TrimSpace(webPassword),

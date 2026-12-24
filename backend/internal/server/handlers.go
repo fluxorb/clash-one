@@ -17,7 +17,7 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.1.0"
+const AppVersion = "v1.2.0"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())
@@ -96,13 +96,29 @@ func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePreviewContent(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Content string `json:"content"`
-		Prefix  string `json:"prefix"`
+		store.Profile
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求参数错误"})
 		return
 	}
-	res, err := parser.ParseContent(req.Content, req.Prefix)
+	preview := req.Profile
+	var res *parser.ParseResult
+	var err error
+	if preview.Type == "remote" {
+		preview.URL = req.Content
+		var warnings []string
+		warnings, err = s.fetchRemoteProfile(r.Context(), &preview)
+		if err == nil {
+			res, err = parser.ParseContent(preview.RawContent, preview.Prefix)
+			if err == nil {
+				res.Format, res.Warnings = preview.SourceFormat, warnings
+			}
+		}
+	} else {
+		preview.RawContent = req.Content
+		res, err = s.parsePaste(r.Context(), &preview)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":    false,
@@ -212,7 +228,7 @@ func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 	var warnings []string
 	if p.Type == "remote" {
 		if p.URL == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "远程订阅必须填写订阅链接"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请填写订阅地址或节点链接"})
 			return
 		}
 		var fetchErr error
@@ -227,7 +243,7 @@ func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		start := time.Now()
-		res, err := parser.ParseContent(p.RawContent, p.Prefix)
+		res, err := s.parsePaste(r.Context(), &p)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
@@ -241,28 +257,16 @@ func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 		warnings = res.Warnings
 	}
 
-	if err := s.store.UpsertProfile(p); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	shouldActivate, err := s.saveProfile(r.Context(), nil, &p, req.Activate)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-
-	profiles, activeID := s.store.ListProfiles()
-	shouldActivate := req.Activate || activeID == "" || len(profiles) == 1
-	reloadOk := true
-	reloadErr := ""
-	if shouldActivate {
-		_ = s.store.SetActiveProfile(p.ID)
-		if err := s.ApplyAndReload(r.Context()); err != nil {
-			reloadOk = false
-			reloadErr = err.Error()
-		}
-	}
-
 	writeJSON(w, http.StatusOK, map[string]any{
 		"profile":     p,
 		"activated":   shouldActivate,
-		"reloadOk":    reloadOk,
-		"reloadError": reloadErr,
+		"reloadOk":    true,
+		"reloadError": "",
 		"warnings":    warnings,
 	})
 }
@@ -297,6 +301,7 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	before := existing
 	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
 		existing.Name = strings.TrimSpace(*req.Name)
 	}
@@ -306,6 +311,7 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	if req.Type != nil && (*req.Type == "remote" || *req.Type == "local") {
 		existing.Type = *req.Type
 	}
+	oldURL := existing.URL
 	if req.URL != nil {
 		existing.URL = strings.TrimSpace(*req.URL)
 	}
@@ -339,14 +345,19 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	if req.AutoUpdate != nil {
 		existing.AutoUpdate = *req.AutoUpdate
 	}
-	if req.RawContent != nil {
-		res, err := parser.ParseContent(*req.RawContent, existing.Prefix)
+	if existing.Type == "remote" && req.URL != nil && existing.URL != oldURL {
+		if _, err := s.fetchRemoteProfile(r.Context(), &existing); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
+			return
+		}
+	} else if req.RawContent != nil {
+		existing.RawContent = *req.RawContent
+		res, err := s.parsePaste(r.Context(), &existing)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return
 		}
 		now := time.Now()
-		existing.RawContent = *req.RawContent
 		existing.SourceFormat = res.Format
 		existing.NodeCount = len(res.Proxies)
 		existing.LastUpdated = &now
@@ -354,63 +365,42 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 		existing.LastError = ""
 	}
 
-	if err := s.store.UpsertProfile(existing); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	if existing.SourceFormat == "merged" {
+		existing.UseTemplate = true
+	}
+	if _, err := s.saveProfile(r.Context(), &before, &existing, false); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-
-	_, activeID := s.store.ListProfiles()
-	reloadOk := true
-	reloadErr := ""
-	if activeID == id {
-		if err := s.ApplyAndReload(r.Context()); err != nil {
-			reloadOk = false
-			reloadErr = err.Error()
-		}
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"profile":     existing,
-		"reloadOk":    reloadOk,
-		"reloadError": reloadErr,
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"profile": existing, "reloadOk": true})
 }
 
 func (s *Server) handleDeleteProfile(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	_, prevActive := s.store.ListProfiles()
-	if err := s.store.DeleteProfile(id); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]any{"error": "配置不存在"})
+	if err := s.removeProfile(r.Context(), id); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
-	}
-	if prevActive == id {
-		_ = s.ApplyAndReload(r.Context())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (s *Server) handleActivateProfile(w http.ResponseWriter, r *http.Request) {
+	s.changeMu.Lock()
+	defer s.changeMu.Unlock()
+	start := time.Now()
 	id := r.PathValue("id")
 	p, ok := s.store.GetProfile(id)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]any{"error": "配置不存在"})
 		return
 	}
-	if err := s.store.SetActiveProfile(id); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	next := s.store.Snapshot()
+	next.ActiveProfileID = id
+	if err := s.publish(r.Context(), next, &p); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	start := time.Now()
-	reloadErr := s.ApplyAndReload(r.Context())
-	resp := map[string]any{
-		"profile":    p,
-		"reloadOk":   reloadErr == nil,
-		"durationMs": time.Since(start).Milliseconds(),
-	}
-	if reloadErr != nil {
-		resp["reloadError"] = reloadErr.Error()
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, map[string]any{"profile": p, "reloadOk": true, "durationMs": time.Since(start).Milliseconds()})
 }
 
 // handleRefreshProfile fetches a remote subscription and returns rich feedback
@@ -427,37 +417,13 @@ func (s *Server) handleRefreshProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	warnings, err := s.fetchRemoteProfile(r.Context(), &p)
-	_ = s.store.UpsertProfile(p)
+	warnings, err := s.refresh(r.Context(), &p)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":         false,
-			"profile":    p,
-			"error":      err.Error(),
-			"durationMs": p.LastDuration,
-		})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "reloadOk": false, "profile": p, "error": err.Error(), "durationMs": p.LastDuration})
 		return
 	}
-
-	_, activeID := s.store.ListProfiles()
-	reloadOk := true
-	reloadErr := ""
-	if activeID == p.ID {
-		if rErr := s.ApplyAndReload(r.Context()); rErr != nil {
-			reloadOk = false
-			reloadErr = rErr.Error()
-		}
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":          true,
-		"profile":     p,
-		"warnings":    warnings,
-		"durationMs":  p.LastDuration,
-		"reloadOk":    reloadOk,
-		"reloadError": reloadErr,
-		"message":     fmt.Sprintf("更新成功：解析 %d 个节点（格式：%s，耗时 %dms）", p.NodeCount, p.SourceFormat, p.LastDuration),
-	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "reloadOk": true, "profile": p, "warnings": warnings, "durationMs": p.LastDuration,
+		"message": fmt.Sprintf("更新成功，共 %d 个节点", p.NodeCount)})
 }
 
 func (s *Server) handleProfileYAML(w http.ResponseWriter, r *http.Request) {
@@ -485,89 +451,42 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "设置参数格式错误"})
 		return
 	}
-	updated, err := s.store.UpdateSettings(func(cur *store.Settings) {
-		if incoming.MixedPort > 0 && incoming.MixedPort <= 65535 {
-			cur.MixedPort = incoming.MixedPort
-		}
-		cur.AllowLan = incoming.AllowLan
-		cur.IPv6 = incoming.IPv6
-		if incoming.Mode != "" {
-			cur.Mode = incoming.Mode
-		}
-		if incoming.LogLevel != "" {
-			cur.LogLevel = incoming.LogLevel
-		}
-		cur.TunEnable = incoming.TunEnable
-		if incoming.TunStack != "" {
-			cur.TunStack = incoming.TunStack
-		}
-		cur.UnifiedDelay = incoming.UnifiedDelay
-		cur.TCPConcurrent = incoming.TCPConcurrent
-		cur.FakeIP = incoming.FakeIP
-		cur.ControllerSecret = incoming.ControllerSecret
-	})
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+	s.changeMu.Lock()
+	defer s.changeMu.Unlock()
+	next := s.store.Snapshot()
+	cur := &next.Settings
+	if incoming.MixedPort > 0 && incoming.MixedPort <= 65535 {
+		cur.MixedPort = incoming.MixedPort
+	}
+	cur.AllowLan = incoming.AllowLan
+	cur.IPv6 = incoming.IPv6
+	if incoming.Mode != "" {
+		cur.Mode = incoming.Mode
+	}
+	if incoming.LogLevel != "" {
+		cur.LogLevel = incoming.LogLevel
+	}
+	cur.TunEnable = incoming.TunEnable
+	if incoming.TunStack != "" {
+		cur.TunStack = incoming.TunStack
+	}
+	cur.UnifiedDelay = incoming.UnifiedDelay
+	cur.TCPConcurrent = incoming.TCPConcurrent
+	cur.FakeIP = incoming.FakeIP
+	cur.ControllerSecret = incoming.ControllerSecret
+	if err := s.publish(r.Context(), next, nil); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
-	s.mihomo.SetSecret(updated.ControllerSecret)
-	reloadErr := s.ApplyAndReload(r.Context())
-	resp := map[string]any{
-		"settings": updated,
-		"reloadOk": reloadErr == nil,
-	}
-	if reloadErr != nil {
-		resp["reloadError"] = reloadErr.Error()
-	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, map[string]any{"settings": next.Settings, "reloadOk": true})
 }
 
-// ApplyAndReload generates config.yaml for the active profile and hot-reloads mihomo.
-func (s *Server) ApplyAndReload(ctx context.Context) error {
-	profiles, activeID := s.store.ListProfiles()
-	var active *store.Profile
-	for i := range profiles {
-		if profiles[i].ID == activeID {
-			active = &profiles[i]
-			break
-		}
-	}
-	settings := s.store.GetSettings()
-	s.mihomo.SetSecret(settings.ControllerSecret)
-	yml, err := generator.GenerateConfig(active, settings, s.mihomo.ControllerAddr())
-	if err != nil {
-		return err
-	}
-	if err := s.mihomo.WriteConfig(yml); err != nil {
-		return fmt.Errorf("写入 config.yaml 失败: %w", err)
-	}
-	return s.mihomo.ReloadConfig(ctx)
-}
-
-// RefreshRemoteProfile is exposed for scheduled background auto-updates too.
-func (s *Server) RefreshRemoteProfile(ctx context.Context, id string) error {
-	p, ok := s.store.GetProfile(id)
-	if !ok || p.Type != "remote" || p.URL == "" {
-		return nil
-	}
-	_, err := s.fetchRemoteProfile(ctx, &p)
-	_ = s.store.UpsertProfile(p)
-	if err != nil {
-		return err
-	}
-	_, activeID := s.store.ListProfiles()
-	if activeID == p.ID {
-		_ = s.ApplyAndReload(ctx)
-	}
-	return nil
-}
-
-func (s *Server) fetchRemoteProfile(ctx context.Context, p *store.Profile) ([]string, error) {
+func (s *Server) fetchOne(ctx context.Context, p *store.Profile) (*parser.ParseResult, error) {
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.URL, nil)
 	if err != nil {
 		p.LastStatus = "error"
-		p.LastError = fmt.Sprintf("订阅链接格式无效: %v", err)
+		p.LastError = "订阅链接格式无效"
 		p.LastDuration = time.Since(start).Milliseconds()
 		return nil, fmt.Errorf("%s", p.LastError)
 	}
@@ -602,10 +521,11 @@ func (s *Server) fetchRemoteProfile(ctx context.Context, p *store.Profile) ([]st
 		Timeout:   timeout,
 		Transport: transport,
 	}
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		p.LastStatus = "error"
-		p.LastError = fmt.Sprintf("拉取订阅失败（网络或超时）: %v", err)
+		p.LastError = "拉取订阅失败，请检查网络、证书或超时设置"
 		p.LastDuration = time.Since(start).Milliseconds()
 		return nil, fmt.Errorf("%s", p.LastError)
 	}
@@ -618,7 +538,10 @@ func (s *Server) fetchRemoteProfile(ctx context.Context, p *store.Profile) ([]st
 		return nil, fmt.Errorf("%s", p.LastError)
 	}
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxImportBytes+1))
+	if len(bodyBytes) > maxImportBytes {
+		return nil, fmt.Errorf("订阅超过 16 MiB")
+	}
 	if err != nil {
 		p.LastStatus = "error"
 		p.LastError = fmt.Sprintf("读取订阅响应失败: %v", err)
@@ -646,7 +569,7 @@ func (s *Server) fetchRemoteProfile(ctx context.Context, p *store.Profile) ([]st
 	if ui := parseSubscriptionUserInfo(resp.Header.Get("Subscription-Userinfo")); ui != nil {
 		p.UserInfo = ui
 	}
-	return parsed.Warnings, nil
+	return parsed, nil
 }
 
 func parseSubscriptionUserInfo(header string) *store.SubscriptionInfo {

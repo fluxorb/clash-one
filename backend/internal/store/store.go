@@ -28,10 +28,10 @@ type Profile struct {
 	ID             string            `json:"id"`
 	Name           string            `json:"name"`
 	Description    string            `json:"description,omitempty"`
-	Type           string            `json:"type"`                  // "remote" | "local"
-	URL            string            `json:"url,omitempty"`         // remote subscription URL
-	UseTemplate    bool              `json:"useTemplate"`           // whether to wrap nodes with built-in local template
-	Template       string            `json:"template,omitempty"`    // "acl4ssr" | "regional-auto"
+	Type           string            `json:"type"`               // "remote" | "local"
+	URL            string            `json:"url,omitempty"`      // editable subscription URLs and fixed node links
+	UseTemplate    bool              `json:"useTemplate"`        // whether to wrap nodes with built-in local template
+	Template       string            `json:"template,omitempty"` // "acl4ssr" | "regional-auto"
 	Prefix         string            `json:"prefix,omitempty"`
 	UserAgent      string            `json:"userAgent,omitempty"`
 	HTTPTimeout    int               `json:"httpTimeout,omitempty"` // seconds, 0 = default (25s)
@@ -40,6 +40,7 @@ type Profile struct {
 	UseCoreProxy   bool              `json:"useCoreProxy"`
 	AllowInsecure  bool              `json:"allowInsecure"`
 	AutoUpdate     bool              `json:"autoUpdate"`
+	FixedOnly      bool              `json:"fixedOnly,omitempty"`
 	RawContent     string            `json:"rawContent,omitempty"`
 	SourceFormat   string            `json:"sourceFormat,omitempty"` // "clash-yaml" | "uri-list" | "base64"
 	NodeCount      int               `json:"nodeCount"`
@@ -163,6 +164,19 @@ func (s *Store) Snapshot() AppState {
 	return cp
 }
 
+// Commit publishes a private snapshot only after the atomic state write succeeds.
+func (s *Store) Commit(next AppState) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old := s.state
+	s.state = next
+	if err := s.saveLocked(); err != nil {
+		s.state = old
+		return err
+	}
+	return nil
+}
+
 func (s *Store) GetSettings() Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -209,6 +223,24 @@ func (s *Store) UpsertProfile(p Profile) error {
 	}
 	s.state.Profiles = append(s.state.Profiles, p)
 	return s.saveLocked()
+}
+
+// A slow refresh must not undo a concurrent edit to the source list or
+// recreate a deleted profile. Both snapshots originate in this store.
+func (s *Store) SaveRefresh(before, after Profile) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, current := range s.state.Profiles {
+		if current.ID == after.ID && current == before {
+			s.state.Profiles[i] = after
+			if err := s.saveLocked(); err != nil {
+				s.state.Profiles[i] = current
+				return err
+			}
+			return nil
+		}
+	}
+	return errors.New("更新期间配置已变更，请重新加载后再试")
 }
 
 func (s *Store) DeleteProfile(id string) error {

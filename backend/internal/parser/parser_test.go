@@ -6,6 +6,12 @@ import (
 )
 
 func TestParseVLESSReality(t *testing.T) {
+	for _, flag := range []string{"true", "false", "1"} {
+		p, err := ParseSingleURI("vless://test@example.org:443?type=tcp&security=reality&pbk=abc&sid=abcd&support-x25519mlkem768=" + flag)
+		if err != nil || p["network"] != "tcp" || p["reality-opts"].(map[string]any)["support-x25519mlkem768"] != (flag != "false") {
+			t.Fatalf("REALITY flag %s: %v, %v", flag, p, err)
+		}
+	}
 	uri := "vless://11111111-2222-3333-4444-555555555555@example.com:443?encryption=none&flow=xtls-rprx-vision&security=reality&sni=www.microsoft.com&fp=chrome&pbk=pubKey123&sid=abcd&type=tcp#%E9%A6%99%E6%B8%AF-Reality"
 	res, err := ParseContent(uri, "[主]")
 	if err != nil {

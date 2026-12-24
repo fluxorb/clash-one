@@ -16,10 +16,10 @@ import (
 // ParseResult represents the normalized output of parsing either a Clash YAML,
 // a Base64-encoded node subscription, or raw proxy share links.
 type ParseResult struct {
-	Format   string                   `json:"format"` // "clash-yaml" | "base64" | "uri-list"
-	Proxies  []map[string]any         `json:"proxies"`
-	RawYAML  map[string]any           `json:"-"`
-	Warnings []string                 `json:"warnings,omitempty"`
+	Format   string           `json:"format"` // "clash-yaml" | "base64" | "uri-list"
+	Proxies  []map[string]any `json:"proxies"`
+	RawYAML  map[string]any   `json:"-"`
+	Warnings []string         `json:"warnings,omitempty"`
 }
 
 // ParseContent automatically detects and parses Clash YAML, Base64 subscriptions,
@@ -48,18 +48,23 @@ func ParseContent(raw string, prefix string) (*ParseResult, error) {
 	if err := yaml.Unmarshal([]byte(trimmed), &doc); err == nil && doc != nil {
 		if rawProxies, ok := doc["proxies"].([]any); ok && len(rawProxies) > 0 {
 			proxies := make([]map[string]any, 0, len(rawProxies))
+			renamed := make(map[string]string)
 			for _, item := range rawProxies {
 				if m, ok := item.(map[string]any); ok {
 					cp := cloneMap(m)
 					if prefix != "" {
 						if name, ok := cp["name"].(string); ok && !strings.HasPrefix(name, prefix) {
 							cp["name"] = prefix + name
+							renamed[name] = prefix + name
 						}
 					}
 					proxies = append(proxies, cp)
 				}
 			}
 			if len(proxies) > 0 {
+				if len(renamed) > 0 {
+					rewriteReferences(doc, proxies, renamed)
+				}
 				return &ParseResult{
 					Format:  "clash-yaml",
 					Proxies: proxies,
@@ -157,6 +162,10 @@ func parseURILines(content string, prefix string) ([]map[string]any, []string) {
 // ParseSingleURI parses one proxy share link into a mihomo proxy map.
 func ParseSingleURI(uri string) (map[string]any, error) {
 	lower := strings.ToLower(uri)
+	if strings.HasPrefix(lower, "proxy:") {
+		uri = uri[len("proxy:"):]
+		lower = lower[len("proxy:"):]
+	}
 	switch {
 	case strings.HasPrefix(lower, "vless://"):
 		return parseVLESS(uri)
@@ -228,13 +237,20 @@ func parseVLESS(raw string) (map[string]any, error) {
 			if sid := q.Get("sid"); sid != "" {
 				ro["short-id"] = sid
 			}
+			if q.Has("support-x25519mlkem768") {
+				ro["support-x25519mlkem768"] = isTrue(q.Get("support-x25519mlkem768"))
+			}
 			if len(ro) > 0 {
 				p["reality-opts"] = ro
 			}
 		}
 	}
 
-	applyTransport(p, strings.ToLower(firstNonEmpty(q.Get("type"), "tcp")), q)
+	network := strings.ToLower(firstNonEmpty(q.Get("type"), "tcp"))
+	if network == "tcp" {
+		p["network"] = network
+	}
+	applyTransport(p, network, q)
 	return p, nil
 }
 

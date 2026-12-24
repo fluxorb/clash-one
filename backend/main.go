@@ -74,7 +74,7 @@ func main() {
 			case <-ticker.C:
 				list, _ := st.ListProfiles()
 				for _, p := range list {
-					if p.Type != "remote" || !p.AutoUpdate || p.UpdateInterval <= 0 {
+					if p.Type != "remote" || p.FixedOnly || !p.AutoUpdate || p.UpdateInterval <= 0 {
 						continue
 					}
 					if p.LastUpdated == nil || time.Since(*p.LastUpdated) >= time.Duration(p.UpdateInterval)*time.Minute {
