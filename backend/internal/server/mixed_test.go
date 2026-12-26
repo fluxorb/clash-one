@@ -36,12 +36,12 @@ func TestMixedSourceLifecycle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		srv := New(st, mihomo.NewManager("", dir, "127.0.0.1:9090"), "")
+		srv := New(st, mihomo.NewManager("", dir, "127.0.0.1:9090"), testAccounts())
 		srv.applyConfig = func(_ context.Context, _ []byte, _ bool, commit func() error) error { return commit() }
 		return srv
 	}
 	s := open()
-	panel := httptest.NewServer(s.Handler())
+	panel := httptest.NewServer(authenticated(s))
 	defer func() { panel.Close() }()
 	type reply struct {
 		OK      bool
@@ -117,7 +117,7 @@ func TestMixedSourceLifecycle(t *testing.T) {
 	}
 	panel.Close()
 	s = open()
-	panel = httptest.NewServer(s.Handler())
+	panel = httptest.NewServer(authenticated(s))
 	version.Store(2)
 	hits.Store(0)
 	updated := call("POST", "/"+remote.ID+"/update", nil)

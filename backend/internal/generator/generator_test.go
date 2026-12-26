@@ -14,9 +14,12 @@ func TestGeoUpdateSources(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if !strings.Contains(string(yml), "geo-auto-update: false") {
+			t.Fatal("native auto updates must stay disabled")
+		}
 		for key, file := range map[string]string{"geoip": "geoip.dat", "geosite": "geosite.dat", "mmdb": "geoip.metadb", "asn": "GeoLite2-ASN.mmdb"} {
-			if !strings.Contains(string(yml), key+": https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/"+file) {
-				t.Errorf("missing CDN source for %s", key)
+			if !strings.Contains(string(yml), key+": https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/"+file) {
+				t.Errorf("missing official source for %s", key)
 			}
 		}
 	}

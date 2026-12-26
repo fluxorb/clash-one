@@ -18,22 +18,28 @@ COPY backend/ ./
 COPY --from=frontend-builder /src/frontend/dist ./web/dist
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -ldflags="-s -w" -o /out/clash-one .
 
-# Stage 3: Single all-in-one image based on official metacubex/mihomo
-FROM metacubex/mihomo:latest AS mihomo-base
-FROM --platform=$BUILDPLATFORM backend-builder AS geo-builder
-COPY --from=mihomo-base /root/.config/mihomo/geoip.dat /root/.config/mihomo/geosite.dat /root/.config/mihomo/geoip.metadb /geo/
-RUN (wget -T 60 -O /geo/ASN.mmdb https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/GeoLite2-ASN.mmdb || \
-     wget -T 60 -O /geo/ASN.mmdb https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb) && \
-    tar -czf /geo-backup.tar.gz -C /geo geoip.dat geosite.dat geoip.metadb ASN.mmdb && \
-    GEO_TEST_ARCHIVE=/geo-backup.tar.gz go test -count=1 ./internal/mihomo -run '^TestImageArchive$'
+# Fetch and verify official releases natively, including when cross-compiling.
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS resources
+ARG MIHOMO_VERSION=v1.19.35
+ARG TARGETARCH
+WORKDIR /src/backend
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+COPY backend/internal/ ./internal/
+COPY backend/cmd/resources/ ./cmd/resources/
+RUN go run ./cmd/resources "${MIHOMO_VERSION}" "${TARGETARCH}" /out && \
+    tar -czf /out/geo-backup.tar.gz -C /out/geo geoip.dat geosite.dat geoip.metadb ASN.mmdb && \
+    GEO_TEST_ARCHIVE=/out/geo-backup.tar.gz go test -count=1 ./internal/mihomo -run '^TestImageArchive$'
 
-# Copy the runtime filesystem without inheriting the upstream anonymous volume.
-FROM scratch
-COPY --from=mihomo-base --exclude=root/.config/mihomo / /
-VOLUME ["/config"]
-COPY --from=geo-builder /geo-backup.tar.gz /opt/clash-one/geo-backup.tar.gz
+FROM alpine:3.23
+RUN apk add --no-cache ca-certificates tzdata iptables
+COPY --from=resources --chmod=0755 /out/mihomo /mihomo
+COPY --from=resources /out/geo-backup.tar.gz /opt/clash-one/geo-backup.tar.gz
+RUN mkdir -p /var/lib/clash-one && chown 1000:1000 /var/lib/clash-one && chmod 700 /var/lib/clash-one
+VOLUME ["/config", "/var/lib/clash-one"]
+ENV CORE_DATA_DIR=/var/lib/clash-one
 LABEL org.opencontainers.image.title="Clash One" \
-      org.opencontainers.image.version="v1.3.1" \
+      org.opencontainers.image.version="v1.4.0" \
       org.opencontainers.image.source="https://github.com/fluxorb/clash-one" \
       org.opencontainers.image.description="All-in-one Docker/NAS Web dashboard & local subscription manager powered by Mihomo" \
       org.opencontainers.image.licenses="GPL-3.0"

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -17,21 +18,30 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.3.1"
+const AppVersion = "v1.4.0"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())
 	settings := s.store.GetSettings()
 	profiles, activeID := s.store.ListProfiles()
 	var activeName string
+	var summary map[string]any
+	versions, coreUpdate, panelUpdate := s.releases.status(st.Version)
 	for _, p := range profiles {
 		if p.ID == activeID {
 			activeName = p.Name
+			summary = map[string]any{"nodeCount": p.NodeCount, "userInfo": p.UserInfo, "sourceUsage": p.SourceUsage}
 			break
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
+		"exitRevision":    s.exitCache.revision.Load(),
+		"arch":            runtime.GOARCH,
 		"appVersion":      AppVersion,
+		"coreVersions":    versions,
+		"coreUpdate":      coreUpdate,
+		"panelUpdate":     panelUpdate,
+		"summary":         summary,
 		"mihomo":          st,
 		"settings":        settings,
 		"activeProfileId": activeID,
@@ -63,26 +73,6 @@ func (s *Server) handleSystemRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "mihomo 内核已重启"})
-}
-
-func (s *Server) handleGeoUpdate(w http.ResponseWriter, r *http.Request) {
-	start := time.Now()
-	warning, err := s.mihomo.UpdateGeo(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":         false,
-			"error":      err.Error(),
-			"durationMs": time.Since(start).Milliseconds(),
-		})
-		return
-	}
-	result := map[string]any{"ok": warning == "", "durationMs": time.Since(start).Milliseconds()}
-	if warning != "" {
-		result["warning"] = warning
-	} else {
-		result["message"] = "Geo 数据库更新成功"
-	}
-	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleListProfiles(w http.ResponseWriter, r *http.Request) {
@@ -455,6 +445,23 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	defer s.changeMu.Unlock()
 	next := s.store.Snapshot()
 	cur := &next.Settings
+	cur.DirectUpdates = incoming.DirectUpdates
+	cur.AutoGeo = incoming.AutoGeo
+	if incoming.GeoDays != 0 || incoming.GeoTime != "" {
+		if _, err := time.Parse("15:04", incoming.GeoTime); err != nil || len(incoming.GeoTime) != 5 || incoming.GeoDays < 1 || incoming.GeoDays > 30 {
+			writeJSON(w, 400, map[string]string{"error": "请设置有效的更新时间和 1 至 30 天的周期"})
+			return
+		}
+		cur.GeoDays, cur.GeoTime = incoming.GeoDays, incoming.GeoTime
+	}
+	if r.Method == http.MethodPatch {
+		if err := s.store.Commit(next); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "更新设置保存失败"})
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"ok": true})
+		return
+	}
 	if incoming.MixedPort > 0 && incoming.MixedPort <= 65535 {
 		cur.MixedPort = incoming.MixedPort
 	}

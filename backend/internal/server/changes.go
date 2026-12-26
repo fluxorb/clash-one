@@ -28,6 +28,7 @@ func (s *Server) publish(ctx context.Context, next store.AppState, candidate *st
 	err = s.applyConfig(ctx, data, active, func() error { return s.store.Commit(next) })
 	if err == nil && active {
 		s.mihomo.SetSecret(next.Settings.ControllerSecret)
+		s.exitCache.invalidate()
 	}
 	return err
 }

@@ -61,6 +61,10 @@ type Profile struct {
 
 // Settings holds global mihomo runtime settings controlled from the Web UI.
 type Settings struct {
+	DirectUpdates    bool   `json:"directUpdates"`
+	GeoDays          int    `json:"geoDays"`
+	GeoTime          string `json:"geoTime"`
+	AutoGeo          bool   `json:"autoGeo"`
 	MixedPort        int    `json:"mixedPort"`
 	AllowLan         bool   `json:"allowLan"`
 	IPv6             bool   `json:"ipv6"`
@@ -91,7 +95,7 @@ type Store struct {
 
 func DefaultSettings() Settings {
 	return Settings{
-		MixedPort:     7890,
+		GeoDays: 7, GeoTime: "04:00", MixedPort: 7890,
 		AllowLan:      true,
 		IPv6:          false,
 		Mode:          "rule",
@@ -134,6 +138,10 @@ func (s *Store) load() error {
 	var st AppState
 	if err := json.Unmarshal(b, &st); err != nil {
 		return err
+	}
+	if st.Settings.GeoDays == 0 {
+		st.Settings.GeoDays = 7
+		st.Settings.GeoTime = "04:00"
 	}
 	if st.Settings.MixedPort == 0 {
 		st.Settings = DefaultSettings()

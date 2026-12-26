@@ -35,6 +35,7 @@ func TestMihomoRelease(t *testing.T) {
 	ctx := context.Background()
 	const addr = "127.0.0.1:19090"
 	mgr := mihomo.NewManager(bin, dir, addr)
+	mgr.EnableCoreUpdates("test-only")
 	standby, err := generator.GenerateConfig(nil, st.GetSettings(), addr)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +47,7 @@ func TestMihomoRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer mgr.Stop()
-	s := New(st, mgr, "")
+	s := New(st, mgr, testAccounts())
 	client := &http.Client{Timeout: 5 * time.Second}
 	for i := 0; i < 100; i++ {
 		r, err := client.Get("http://" + addr + "/version")
@@ -117,7 +118,7 @@ func TestMihomoRelease(t *testing.T) {
 		t.Fatal("invalid automatic update accepted")
 	}
 	rec := httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/profiles/user/update", nil))
+	authenticated(s).ServeHTTP(rec, httptest.NewRequest("POST", "/api/profiles/user/update", nil))
 	var response struct {
 		OK, ReloadOK bool
 		Error        string
@@ -172,7 +173,7 @@ func TestMihomoRelease(t *testing.T) {
 	}
 	t.Log("CHECK inactive validation and simulated persist failure rollback passed")
 	rec = httptest.NewRecorder()
-	s.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/api/profiles/prefix/activate", nil))
+	authenticated(s).ServeHTTP(rec, httptest.NewRequest("POST", "/api/profiles/prefix/activate", nil))
 	if rec.Code != 200 || get("choose", "now") != "A-one" {
 		t.Fatal("prefix failed", rec.Body.String())
 	}
@@ -197,4 +198,18 @@ func TestMihomoRelease(t *testing.T) {
 		t.Fatal("stale candidate")
 	}
 	t.Log("CHECK prefix rules and groups, zero interval, fixed-only skip passed")
+	for _, db := range mgr.Maintenance().Databases {
+		if fi, err := os.Stat(filepath.Join(dir, "geodata", db.Name)); err != nil || fi.Size() != db.Size || db.Size == 0 {
+			t.Fatal(db, err)
+		}
+	}
+	if err := mgr.UpdateGeo(ctx, client, "", true); err != nil {
+		t.Fatal("offline database restore", err)
+	}
+	if err := mgr.SwitchCore(ctx, client, "builtin"); err != nil {
+		t.Fatal("builtin core restore", err)
+	}
+	if err := mgr.ReloadConfig(ctx); err != nil {
+		t.Fatal("reload after restore", err)
+	}
 }

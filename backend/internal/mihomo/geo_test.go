@@ -19,6 +19,11 @@ func TestImageArchive(t *testing.T) {
 		t.Skip("requires image database archive")
 	}
 	dir := t.TempDir()
+	// Old layouts are intentionally not imported or removed.
+	legacy := filepath.Join(dir, "geoip.dat")
+	if err := os.WriteFile(legacy, []byte("leave alone"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	m := NewManager("", dir, "")
 	m.geoArchive = archive
 	repair := func(want bool) {
@@ -29,12 +34,18 @@ func TestImageArchive(t *testing.T) {
 	}
 	repair(true)
 	repair(false)
+	if b, err := os.ReadFile(legacy); err != nil || string(b) != "leave alone" {
+		t.Fatal("old data changed")
+	}
+	if m.geoDir() != filepath.Join(dir, "geodata") {
+		t.Fatal(m.geoDir())
+	}
 	for _, name := range geoNames {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		if _, err := os.Stat(filepath.Join(m.geoDir(), name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ip := filepath.Join(dir, "geoip.dat")
+	ip := filepath.Join(m.geoDir(), "geoip.dat")
 	original, err := os.ReadFile(ip)
 	if err != nil {
 		t.Fatal(err)
@@ -75,15 +86,13 @@ func TestImageArchive(t *testing.T) {
 	if err := m.ReloadConfig(context.Background()); err != nil || puts.Load() != 3 {
 		t.Fatalf("reload count=%d err=%v", puts.Load(), err)
 	}
-	if err := os.Remove(filepath.Join(dir, "ASN.mmdb")); err != nil {
+	if err := os.Remove(filepath.Join(m.geoDir(), "ASN.mmdb")); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"恢复", "保留"} {
-		msg, err := m.UpdateGeo(context.Background())
-		if err != nil || !strings.Contains(msg, want) {
-			t.Fatalf("expected %s, got %s, %v", want, msg, err)
-		}
+	if err := m.ReloadConfig(context.Background()); err != nil || puts.Load() != 4 {
+		t.Fatalf("missing ASN database did not recover before reload: %v", err)
 	}
+	repair(false)
 	// A damaged gzip trailer must prevent even a fully decoded entry from
 	// replacing the local database.
 	b, err := os.ReadFile(archive)

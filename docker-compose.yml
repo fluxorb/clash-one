@@ -9,12 +9,17 @@ services:
       - "7893:7893"   # Clash One Web 管理面板
     volumes:
       - ./data:/config
+      - core-key:/var/lib/clash-one
     environment:
       - TZ=Asia/Shanghai
-      # 可选：设置 Web 管理面板访问密码（公网部署请务必设置，留空为局域网免密访问）
+      # 可选，仅首次初始化使用。留空时从容器日志获取一次性初始化码
+      - WEB_USERNAME=${WEB_USERNAME:-admin}
       - WEB_PASSWORD=${WEB_PASSWORD:-}
     # 如需开启 TUN 透明代理模式，取消下方注释：
     # cap_add:
     #   - NET_ADMIN
     # devices:
     #   - /dev/net/tun:/dev/net/tun
+
+volumes:
+  core-key:

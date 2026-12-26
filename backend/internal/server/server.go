@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
@@ -19,18 +18,21 @@ import (
 )
 
 type Server struct {
-	changeMu    sync.Mutex // serialize validation, kernel application and state publication
-	applyConfig func(context.Context, []byte, bool, func() error) error
-	store       *store.Store
-	mihomo      *mihomo.Manager
-	webPassword string
-	sessionsMu  sync.RWMutex
-	sessions    map[string]bool
-	proxy       *httputil.ReverseProxy
-	mux         *http.ServeMux
+	history       history
+	releases      releases
+	probes        chan struct{}
+	maintenanceMu sync.Mutex
+	changeMu      sync.Mutex // serialize validation, kernel application and state publication
+	applyConfig   func(context.Context, []byte, bool, func() error) error
+	store         *store.Store
+	mihomo        *mihomo.Manager
+	accounts      *Accounts
+	exitCache     exitCache
+	proxy         *httputil.ReverseProxy
+	mux           *http.ServeMux
 }
 
-func New(st *store.Store, mgr *mihomo.Manager, webPassword string) *Server {
+func New(st *store.Store, mgr *mihomo.Manager, accounts *Accounts) *Server {
 	target, _ := url.Parse("http://" + mgr.ControllerAddr())
 	rp := httputil.NewSingleHostReverseProxy(target)
 	origDirector := rp.Director
@@ -56,13 +58,19 @@ func New(st *store.Store, mgr *mihomo.Manager, webPassword string) *Server {
 	}
 
 	s := &Server{
+		probes:      make(chan struct{}, 8),
 		applyConfig: mgr.ApplyCandidate,
 		store:       st,
 		mihomo:      mgr,
-		webPassword: strings.TrimSpace(webPassword),
-		sessions:    make(map[string]bool),
+		accounts:    accounts,
 		proxy:       rp,
 		mux:         http.NewServeMux(),
+	}
+	rp.ModifyResponse = func(res *http.Response) error {
+		if res.StatusCode < 300 && (res.Request.Method == "PUT" || res.Request.Method == "PATCH") {
+			s.exitCache.invalidate()
+		}
+		return nil
 	}
 	s.registerRoutes()
 	return s
@@ -75,14 +83,20 @@ func (s *Server) Handler() http.Handler {
 func (s *Server) registerRoutes() {
 	// Auth
 	s.mux.HandleFunc("GET /api/auth/status", s.handleAuthStatus)
-	s.mux.HandleFunc("POST /api/auth/login", s.handleAuthLogin)
-	s.mux.HandleFunc("POST /api/auth/logout", s.handleAuthLogout)
+	for _, route := range []string{"setup", "login", "logout", "account", "revoke"} {
+		s.mux.HandleFunc("POST /api/auth/"+route, s.handleAuth)
+	}
 
 	// System
+	s.mux.HandleFunc("GET /api/system/history", s.requireAuth(s.handleHistory))
+	s.mux.HandleFunc("POST /api/system/probe/{site}", s.requireAuth(s.handleProbe))
 	s.mux.HandleFunc("GET /api/system/status", s.requireAuth(s.handleSystemStatus))
 	s.mux.HandleFunc("POST /api/system/reload", s.requireAuth(s.handleSystemReload))
 	s.mux.HandleFunc("POST /api/system/restart", s.requireAuth(s.handleSystemRestart))
-	s.mux.HandleFunc("POST /api/system/geo-update", s.requireAuth(s.handleGeoUpdate))
+	s.mux.HandleFunc("GET /api/system/maintenance", s.requireAuth(s.handleMaintenance))
+	s.mux.HandleFunc("POST /api/system/geo-update", s.requireAuth(s.handleMaintenance))
+	s.mux.HandleFunc("POST /api/system/core-versions", s.requireAuth(s.handleMaintenance))
+	s.mux.HandleFunc("POST /api/system/core-update", s.requireAuth(s.handleMaintenance))
 
 	// Profiles
 	s.mux.HandleFunc("GET /api/profiles", s.requireAuth(s.handleListProfiles))
@@ -96,10 +110,16 @@ func (s *Server) registerRoutes() {
 
 	// Settings
 	s.mux.HandleFunc("GET /api/settings", s.requireAuth(s.handleGetSettings))
+	s.mux.HandleFunc("PATCH /api/settings/updates", s.requireAuth(s.handleUpdateSettings))
 	s.mux.HandleFunc("PUT /api/settings", s.requireAuth(s.handleUpdateSettings))
 
 	// Reverse proxy to mihomo controller (REST + WebSockets)
 	s.mux.HandleFunc("/api/mihomo/", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		// Do not allow the raw controller to bypass managed downloads.
+		if r.Method == http.MethodPost || (r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/mihomo/configs")) {
+			writeJSON(w, http.StatusForbidden, map[string]any{"error": "请使用面板维护接口"})
+			return
+		}
 		s.proxy.ServeHTTP(w, r)
 	}))
 
@@ -129,12 +149,12 @@ func (s *Server) registerRoutes() {
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		if origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || !strings.EqualFold(u.Host, r.Host) {
+				writeJSON(w, http.StatusForbidden, map[string]any{"error": "不允许跨站访问面板"})
+				return
+			}
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
@@ -142,84 +162,6 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) isAuthenticated(r *http.Request) bool {
-	if s.webPassword == "" {
-		return true
-	}
-	c, err := r.Cookie("mv_session")
-	if err != nil {
-		return false
-	}
-	s.sessionsMu.RLock()
-	ok := s.sessions[c.Value]
-	s.sessionsMu.RUnlock()
-	return ok
-}
-
-func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.isAuthenticated(r) {
-			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "请先登录管理面板"})
-			return
-		}
-		next(w, r)
-	}
-}
-
-func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"authRequired":  s.webPassword != "",
-		"authenticated": s.isAuthenticated(r),
-	})
-}
-
-func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
-	if s.webPassword == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-		return
-	}
-	var req struct {
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误"})
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(req.Password), []byte(s.webPassword)) != 1 {
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "密码不正确"})
-		return
-	}
-	tok := randomHex(24)
-	s.sessionsMu.Lock()
-	s.sessions[tok] = true
-	s.sessionsMu.Unlock()
-
-	http.SetCookie(w, &http.Cookie{
-		Name:     "mv_session",
-		Value:    tok,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		MaxAge:   86400 * 7,
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-}
-
-func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie("mv_session"); err == nil {
-		s.sessionsMu.Lock()
-		delete(s.sessions, c.Value)
-		s.sessionsMu.Unlock()
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:   "mv_session",
-		Value:  "",
-		Path:   "/",
-		MaxAge: -1,
-	})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {

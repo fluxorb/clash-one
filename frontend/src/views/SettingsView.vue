@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { toast } from '@/lib/toast'
-import { Copy, Database, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
+import { Copy, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
+import AccountSettings from '@/components/AccountSettings.vue'
+import ResourceUpdates from '@/components/ResourceUpdates.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -14,10 +16,14 @@ const emit = defineEmits<{ (e: 'changed'): void }>()
 const saving = ref(false)
 const reloading = ref(false)
 const restarting = ref(false)
-const updatingGeo = ref(false)
+const maintaining = ref(false)
 
 const form = reactive<Settings>({
   mixedPort: 7890,
+  directUpdates: false,
+  autoGeo: false,
+  geoDays: 7,
+  geoTime: '04:00',
   allowLan: true,
   ipv6: false,
   mode: 'rule',
@@ -93,26 +99,6 @@ async function restartCore() {
   }
 }
 
-async function updateGeo() {
-  updatingGeo.value = true
-  const tid = toast.loading('正在更新 Geo 数据库，请稍候...')
-  try {
-    const res = await api.updateGeo()
-    if (res.warning) {
-      toast.warning(res.warning, { description: `耗时 ${res.durationMs}ms` })
-    } else if (res.ok) {
-      toast.success(res.message || 'Geo 数据库更新成功', { description: `耗时 ${res.durationMs}ms` })
-    } else {
-      toast.error('Geo 数据库更新失败', { description: res.error })
-    }
-  } catch (e: any) {
-    toast.error('Geo 更新异常', { description: e.message })
-  } finally {
-    toast.dismiss(tid)
-    updatingGeo.value = false
-  }
-}
-
 async function copyEnv() {
   try {
     await navigator.clipboard.writeText(proxyEnvSnippet.value)
@@ -132,7 +118,7 @@ onMounted(load)
         <h1 class="text-2xl font-bold tracking-tight">系统与内核设置</h1>
         <p class="text-sm text-muted-foreground mt-0.5">修改端口、局域网共享、TUN 透明代理与 Geo 数据维护</p>
       </div>
-      <Button :disabled="saving" @click="save">
+      <Button :disabled="saving || maintaining" @click="save">
         <Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
         <Save v-else class="h-4 w-4" />
         保存并应用
@@ -225,7 +211,7 @@ onMounted(load)
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">软件版本</span>
-          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.3.1' }}</span>
+          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.4.0' }}</span>
         </div>
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">Mihomo 内核版本</span>
@@ -234,21 +220,27 @@ onMounted(load)
       </div>
 
       <div class="flex flex-wrap gap-3 pt-1">
-        <Button variant="outline" :disabled="updatingGeo" @click="updateGeo">
-          <Loader2 v-if="updatingGeo" class="h-4 w-4 animate-spin" />
-          <Database v-else class="h-4 w-4" />
-          更新 Geo 数据库
-        </Button>
-        <Button variant="outline" :disabled="reloading" @click="reloadCore">
+        <Button variant="outline" :disabled="reloading || maintaining" @click="reloadCore">
           <RefreshCw :class="['h-4 w-4', reloading && 'animate-spin']" />
           重新生成并热重载配置
         </Button>
-        <Button variant="secondary" :disabled="restarting" @click="restartCore">
+        <Button variant="secondary" :disabled="restarting || maintaining" @click="restartCore">
           <RotateCcw :class="['h-4 w-4', restarting && 'animate-spin']" />
           重启 Mihomo 内核
         </Button>
       </div>
     </Card>
+
+    <Card class="flex flex-wrap items-center justify-between gap-3 p-5">
+      <div>
+        <h2 class="font-semibold">内核与数据库更新</h2>
+        <p class="mt-1 text-xs text-muted-foreground">Mihomo {{ status?.mihomo.version }} · Geo 数据库 · 更新设置</p>
+      </div>
+      <ResourceUpdates v-model:busy="maintaining" :disabled="reloading || restarting || saving"
+        :current="status?.mihomo.version" :cached="status?.coreVersions" @saved="Object.assign(form, $event)" @changed="emit('changed')" />
+    </Card>
+
+    <AccountSettings />
 
     <!-- Docker Proxy Helper -->
     <Card class="p-5 space-y-3">

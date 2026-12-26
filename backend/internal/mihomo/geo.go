@@ -3,7 +3,6 @@ package mihomo
 import (
 	"archive/tar"
 	"compress/gzip"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +20,8 @@ const maxGeoSize = 128 << 20
 
 var geoNames = []string{"geoip.dat", "geosite.dat", "geoip.metadb", "ASN.mmdb"}
 
+func (m *Manager) geoDir() string { return filepath.Join(m.configDir, "geodata") }
+
 func geoFailure(err error) bool {
 	message := strings.ToLower(err.Error())
 	for _, key := range []string{"geoip", "geosite", "mmdb", "metadb", "geodata", "geo-site", "geo-ip"} {
@@ -31,44 +32,23 @@ func geoFailure(err error) bool {
 	return false
 }
 
-// UpdateGeo lets the core perform its native update and cache refresh.
-// Return a warning separately so an offline recovery never looks like an update.
-func (m *Manager) UpdateGeo(ctx context.Context) (string, error) {
-	m.geoMu.Lock()
-	defer m.geoMu.Unlock()
-	updateErr := m.updateGeo(ctx)
-	changed, err := m.repairGeo(true)
-	if err != nil {
-		return "", errors.Join(updateErr, fmt.Errorf("Geo 数据库恢复失败，请检查内置备份和目录权限: %w", err))
-	}
-	if changed {
-		if err := m.reload(ctx); err != nil {
-			return "", fmt.Errorf("已恢复内置数据库，但热重载失败: %w", err)
-		}
-		log.Printf("[mihomo] 在线更新未完成，已恢复内置数据库: %v", updateErr)
-		return "在线更新未完成，已从镜像恢复缺失或损坏的数据库", nil
-	}
-	if updateErr != nil {
-		if !geoFailure(updateErr) && !strings.Contains(updateErr.Error(), "HTTP 500") {
-			return "", updateErr
-		}
-		log.Printf("[mihomo] %v", updateErr)
-		return "在线更新失败，已保留可用的本地数据库", nil
-	}
-	return "", nil
-}
-
 // repairGeo is serialized with core updates and reloads. A missing archive is
 // allowed in a source checkout. Never treat permission errors as corruption.
 // Startup, updates and error recovery force a fresh check. Normal reloads
 // reuse validation only for the same file with unchanged size and mtime.
 func (m *Manager) repairGeo(force bool) (bool, error) {
+	if err := os.MkdirAll(m.geoDir(), 0755); err != nil {
+		return false, err
+	}
+	if info, err := os.Lstat(m.geoDir()); err != nil || !info.IsDir() {
+		return false, errors.New("Geo 工作目录无效")
+	}
 	if _, err := os.Stat(m.geoArchive); errors.Is(err, os.ErrNotExist) && os.Getenv("MIHOMO_BIN") != "/mihomo" {
 		return false, nil
 	} else if err != nil {
 		return false, err
 	}
-	files, err := os.ReadDir(m.configDir)
+	files, err := os.ReadDir(m.geoDir())
 	if err != nil {
 		return false, err
 	}
@@ -79,15 +59,14 @@ func (m *Manager) repairGeo(force bool) (bool, error) {
 	for _, name := range geoNames {
 		var existing os.DirEntry
 		for _, f := range files {
-			if strings.EqualFold(f.Name(), name) || (name == "geoip.metadb" &&
-				(strings.EqualFold(f.Name(), "country.mmdb") || strings.EqualFold(f.Name(), "geoip.db"))) {
+			if matchesGeo(f.Name(), name) {
 				existing = f
 				break
 			}
 		}
 		if existing == nil {
 			delete(m.verifiedGeo, name)
-			needed[name] = filepath.Join(m.configDir, name)
+			needed[name] = filepath.Join(m.geoDir(), name)
 			continue
 		}
 		info, err := existing.Info()
@@ -97,7 +76,7 @@ func (m *Manager) repairGeo(force bool) (bool, error) {
 		if !info.Mode().IsRegular() || info.Size() > maxGeoSize {
 			return false, fmt.Errorf("无法安全检查 %s，已保留原文件", existing.Name())
 		}
-		path := filepath.Join(m.configDir, existing.Name())
+		path := filepath.Join(m.geoDir(), existing.Name())
 		prev := m.verifiedGeo[name]
 		if prev != nil && prev.Name() == info.Name() && prev.Size() == info.Size() &&
 			prev.ModTime().Equal(info.ModTime()) && os.SameFile(prev, info) {

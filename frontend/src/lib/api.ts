@@ -37,6 +37,10 @@ export interface Profile {
 }
 
 export interface Settings {
+  directUpdates: boolean
+  autoGeo: boolean
+  geoDays: number
+  geoTime: string
   mixedPort: number
   allowLan: boolean
   ipv6: boolean
@@ -50,9 +54,27 @@ export interface Settings {
   controllerSecret: string
 }
 
+export interface Maintenance {
+  builtin: string
+  downloaded: boolean
+  canSwitch: boolean
+  databases: { name: string; size: number; modified: number }[]
+}
+
+export type Sample = { at: number; up: number; down: number; tcp: number; udp: number }
+export type Snapshot = { now: number; points: Sample[]; memory: number; upload: number; download: number }
+export type ExitIP = { checkedAt: number; ageMs?: number; ip: string; country: string; region: string; city: string; isp: string; asn: number; timezone: string }
+
 export interface SystemStatus {
+  exitRevision: number
+  coreVersions?: string[] | null
+  coreUpdate?: string
+  panelUpdate?: string
+  summary?: Pick<Profile, 'nodeCount' | 'sourceUsage' | 'userInfo'>
+  arch: string
   appVersion?: string
   mihomo: {
+    uptime: number
     running: boolean
     version: string
     binaryPath: string
@@ -86,22 +108,77 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const text = await res.text()
   const data = text ? JSON.parse(text) : {}
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth/')) window.dispatchEvent(new Event('session-expired'))
     throw new Error(data.error || data.message || `请求失败 (HTTP ${res.status})`)
   }
   return data as T
 }
 
+export interface Progress {
+  stage: string
+  file?: string
+  index?: number
+  count?: number
+  bytes: number
+  total: number
+  speed: number
+}
+
+type Result = { ok: boolean; message: string; versions?: string[]; error?: string }
+
+export async function readUpdates(response: Response, report: (p: Progress) => void): Promise<Result> {
+  if (!response.ok || !response.body) {
+    const error = await response.json().catch(() => ({}))
+    throw new Error(error.error || '更新请求失败 ' + response.status)
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      buffer += value || ''
+      const lines = buffer.split('\n')
+      buffer = done ? '' : lines.pop()!
+      for (const line of lines) {
+        if (!line.trim()) continue
+        const event: Result | Progress = JSON.parse(line)
+        if ('stage' in event) report(event)
+        else if (event.ok) return event
+        else throw new Error(event.error || '更新失败')
+      }
+      if (done) throw new Error('更新连接中断，请检查当前版本和运行状态')
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 export const api = {
   // Auth
-  authStatus: () => request<{ authRequired: boolean; authenticated: boolean }>('/api/auth/status'),
-  login: (password: string) => request<{ ok: boolean }>('/api/auth/login', { method: 'POST', body: JSON.stringify({ password }) }),
+  authStatus: () => request<{ authRequired: boolean; authenticated: boolean; setup: boolean; username?: string; days?: number }>('/api/auth/status'),
+  authenticate: (setup: boolean, payload: { username: string; password: string; code: string; remember: boolean }) =>
+    request<{ ok: boolean }>(setup ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
+  account: (payload: { current: string; username: string; password: string; days: number }) =>
+    request<{ ok: boolean }>('/api/auth/account', { method: 'POST', body: JSON.stringify(payload) }),
+  revoke: (current: string) => request<{ ok: boolean }>('/api/auth/revoke', { method: 'POST', body: JSON.stringify({ current }) }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
 
   // System
+  history: (since: number) => request<Snapshot>('/api/system/history?since=' + since),
+  probe: (name: string) => request<{ ms: number; status: number }>('/api/system/probe/' + encodeURIComponent(name), { method: 'POST' }),
+  exitIP: (auto = false) => request<ExitIP>('/api/system/probe/ip' + (auto ? '?auto=1' : ''), { method: 'POST' }),
+  dns: (name: string, type: string) => request<{ Answer?: { data: string; type: number }[]; Status?: number }>(
+    '/api/mihomo/dns/query?' + new URLSearchParams({ name, type }), { signal: AbortSignal.timeout(10000) }),
   systemStatus: () => request<SystemStatus>('/api/system/status'),
   reloadCore: () => request<{ ok: boolean; message?: string; error?: string; durationMs: number }>('/api/system/reload', { method: 'POST' }),
   restartCore: () => request<{ ok: boolean; message?: string; error?: string }>('/api/system/restart', { method: 'POST' }),
-  updateGeo: () => request<{ ok: boolean; message?: string; warning?: string; error?: string; durationMs: number }>('/api/system/geo-update', { method: 'POST' }),
+  maintenance: () => request<Maintenance>('/api/system/maintenance'),
+  maintain: (action: 'core-versions' | 'core-update' | 'geo-update', options: {
+    direct: boolean; name?: string; version?: string; restore?: boolean
+  }, report: (p: Progress) => void) => fetch(`/api/system/${action}`, {
+    method: 'POST', credentials: 'include', body: JSON.stringify(options),
+    headers: { 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
+  }).then(response => readUpdates(response, report)),
 
   // Profiles
   listProfiles: () => request<{ activeProfileId: string; profiles: Profile[] }>('/api/profiles'),
@@ -154,6 +231,8 @@ export const api = {
   getProfileYaml: (id: string) => request<{ yaml: string }>(`/api/profiles/${id}/yaml`),
 
   // Settings
+  saveUpdates: (prefs: Pick<Settings, 'directUpdates' | 'autoGeo' | 'geoDays' | 'geoTime'>) =>
+    request<{ ok: boolean }>('/api/settings/updates', { method: 'PATCH', body: JSON.stringify(prefs) }),
   getSettings: () => request<Settings>('/api/settings'),
   updateSettings: (settings: Settings) =>
     request<{ settings: Settings; reloadOk: boolean; reloadError?: string }>('/api/settings', {

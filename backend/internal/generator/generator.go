@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"mihomo-verge/internal/official"
 	"mihomo-verge/internal/parser"
 	"mihomo-verge/internal/store"
 )
@@ -135,7 +136,8 @@ func applyRuntimeSettings(cfg map[string]any, s store.Settings, controllerAddr s
 	delete(cfg, "global-client-fingerprint")
 
 	cfg["geodata-mode"] = true
-	const geoBase = "https://testingcf.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/"
+	cfg["geo-auto-update"] = false
+	const geoBase = official.GeoBase
 	cfg["geox-url"] = map[string]any{
 		"geoip":   geoBase + "geoip.dat",
 		"geosite": geoBase + "geosite.dat",

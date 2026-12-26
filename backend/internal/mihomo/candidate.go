@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"time"
 )
@@ -36,10 +35,8 @@ func (m *Manager) ApplyCandidate(ctx context.Context, data []byte, active bool, 
 		m.mu.Lock()
 		binary := m.binaryPath
 		m.mu.Unlock()
-		check, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if err := exec.CommandContext(check, binary, "-t", "-d", m.configDir, "-f", path).Run(); err != nil {
-			return fmt.Errorf("Mihomo 配置校验失败，未替换原配置: %w", err)
+		if err := m.validateConfig(ctx, binary, path); err != nil {
+			return err
 		}
 		return commit()
 	}

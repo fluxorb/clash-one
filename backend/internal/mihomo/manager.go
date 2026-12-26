@@ -12,11 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
 
 type Status struct {
+	Uptime     int64  `json:"uptime"`
 	Running    bool   `json:"running"`
 	Version    string `json:"version"`
 	BinaryPath string `json:"binaryPath"`
@@ -25,6 +27,7 @@ type Status struct {
 }
 
 type Manager struct {
+	started        time.Time
 	geoMu          sync.Mutex
 	geoArchive     string
 	verifiedGeo    map[string]os.FileInfo // guarded by geoMu
@@ -36,13 +39,19 @@ type Manager struct {
 	cmd            *exec.Cmd
 	running        bool
 	lastError      string
-	stopCh         chan struct{}
+	done           chan struct{}
+	builtin        string
+	builtinVersion string
+	activeVersion  string
+	installKey     []byte
+	activeTemp     string
 }
 
 func NewManager(binaryPath, configDir, controllerAddr string) *Manager {
 	return &Manager{
 		geoArchive:     "/opt/clash-one/geo-backup.tar.gz",
 		binaryPath:     binaryPath,
+		builtin:        binaryPath,
 		configDir:      configDir,
 		controllerAddr: controllerAddr,
 	}
@@ -73,102 +82,129 @@ func (m *Manager) WriteConfig(content []byte) error {
 	return os.Rename(tmp, m.ConfigPath())
 }
 
-// Start launches the mihomo process and supervises it in the background.
-// If the binary does not exist (e.g. local dev without mihomo), it records the error cleanly without crashing.
+// geoMu serializes config changes, restarts and resource replacements.
+// Wait closes done before taking geoMu so Stop can wait for the port to drain.
 func (m *Manager) Start() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if m.running {
+	m.geoMu.Lock()
+	defer m.geoMu.Unlock()
+	if m.done != nil {
 		return nil
 	}
-	if _, err := exec.LookPath(m.binaryPath); err != nil {
-		// Fallback check for official metacubex/mihomo image path
-		if _, statErr := os.Stat("/mihomo"); statErr == nil {
-			m.binaryPath = "/mihomo"
-		} else {
-			m.lastError = fmt.Sprintf("未找到 mihomo 可执行文件 (%s)，内核处于待机状态", m.binaryPath)
-			log.Printf("[mihomo] %s", m.lastError)
-			return err
+	if _, err := exec.LookPath(m.builtin); err != nil {
+		if _, e := os.Stat("/mihomo"); e != nil {
+			return m.recordError(fmt.Errorf("未找到 Mihomo 内核：%w", err))
 		}
+		m.builtin = "/mihomo"
 	}
-
-	m.stopCh = make(chan struct{})
-	go m.supervise(m.stopCh)
-	return nil
+	m.builtinVersion = binaryVersion(m.builtin)
+	if _, err := m.repairGeo(true); err != nil {
+		return m.recordError(err)
+	}
+	if err := m.resumeCore(); err != nil {
+		log.Printf("[mihomo] 无法使用已下载版本，回退内置内核: %v", err)
+	}
+	if m.done != nil {
+		return nil
+	}
+	return m.launch(m.builtin, m.builtinVersion)
 }
 
-func (m *Manager) supervise(stopCh chan struct{}) {
-	for {
-		select {
-		case <-stopCh:
-			return
-		default:
-		}
+func (m *Manager) recordError(err error) error {
+	m.mu.Lock()
+	m.lastError = err.Error()
+	m.mu.Unlock()
+	log.Printf("[mihomo] %v", err)
+	return err
+}
 
-		m.geoMu.Lock()
-		if _, err := m.repairGeo(true); err != nil {
-			log.Printf("[mihomo] 启动前恢复 Geo 数据失败: %v", err)
-		}
-		m.geoMu.Unlock()
-		select {
-		case <-stopCh:
-			return
-		default:
-		}
-		cmd := exec.Command(m.binaryPath, "-d", m.configDir, "-f", m.ConfigPath())
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
+// The controller must still be able to reload config.yaml and temporary
+// candidates one level above the Geo/cache directory.
+func (m *Manager) command(ctx context.Context, path, config string, test bool) *exec.Cmd {
+	args := []string{"-d", m.geoDir(), "-f", config}
+	if test {
+		args = append([]string{"-t"}, args...)
+	}
+	cmd := exec.CommandContext(ctx, path, args...)
+	root, _ := filepath.Abs(m.configDir)
+	cmd.Env = append(coreEnv(), "SAFE_PATHS="+root)
+	return cmd
+}
 
-		m.mu.Lock()
-		m.cmd = cmd
-		if err := cmd.Start(); err != nil {
-			m.running = false
-			m.lastError = fmt.Sprintf("启动 mihomo 失败: %v", err)
-			m.mu.Unlock()
-			log.Printf("[mihomo] %s", m.lastError)
-			time.Sleep(3 * time.Second)
-			continue
+func coreEnv() []string {
+	var env []string
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "WEB_PASSWORD=") && !strings.HasPrefix(v, "SAFE_PATHS=") {
+			env = append(env, v)
 		}
-		m.running = true
-		m.lastError = ""
-		m.mu.Unlock()
-		log.Printf("[mihomo] started pid=%d config=%s", cmd.Process.Pid, m.ConfigPath())
+	}
+	return env
+}
 
+func (m *Manager) launch(path, version string) error {
+	cmd := m.command(context.Background(), path, m.ConfigPath(), false)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return m.recordError(err)
+	}
+	done := make(chan struct{})
+	m.mu.Lock()
+	m.binaryPath, m.activeVersion = path, version
+	m.started = time.Now()
+	m.cmd, m.done, m.running, m.lastError = cmd, done, true, ""
+	m.mu.Unlock()
+	go func() {
 		err := cmd.Wait()
 		m.mu.Lock()
 		m.running = false
 		if err != nil {
-			m.lastError = fmt.Sprintf("mihomo 退出: %v", err)
+			m.lastError = err.Error()
 		}
 		m.mu.Unlock()
-
-		select {
-		case <-stopCh:
+		close(done)
+		time.Sleep(2 * time.Second)
+		m.geoMu.Lock()
+		defer m.geoMu.Unlock()
+		// An intentional stop or version switch supersedes this child.
+		if m.done != done {
 			return
-		case <-time.After(2 * time.Second):
-			log.Printf("[mihomo] restarting...")
 		}
+		m.done = nil
+		if _, err := m.repairGeo(true); err != nil {
+			m.recordError(err)
+			return
+		}
+		if err := m.launch(path, version); err != nil && path != m.builtin {
+			_ = m.launch(m.builtin, m.builtinVersion)
+		}
+	}()
+	return nil
+}
+
+func (m *Manager) stopLocked() {
+	if m.done == nil {
+		return
 	}
+	_ = m.cmd.Process.Kill()
+	<-m.done
+	m.done = nil
 }
 
 func (m *Manager) Stop() {
-	m.mu.Lock()
-	if m.stopCh != nil {
-		close(m.stopCh)
-		m.stopCh = nil
-	}
-	if m.cmd != nil && m.cmd.Process != nil {
-		_ = m.cmd.Process.Kill()
-	}
-	m.running = false
-	m.mu.Unlock()
+	m.geoMu.Lock()
+	defer m.geoMu.Unlock()
+	m.stopLocked()
+	m.cleanTemp()
 }
 
 func (m *Manager) Restart() error {
-	m.Stop()
-	time.Sleep(300 * time.Millisecond)
-	return m.Start()
+	m.geoMu.Lock()
+	defer m.geoMu.Unlock()
+	if _, err := m.repairGeo(true); err != nil {
+		return err
+	}
+	m.stopLocked()
+	return m.launch(m.binaryPath, m.activeVersion)
 }
 
 // ReloadConfig asks the running mihomo instance to hot-reload config.yaml via its REST API.
@@ -235,36 +271,6 @@ func (m *Manager) reloadPath(ctx context.Context, path string) error {
 	return nil
 }
 
-// UpdateGeo triggers mihomo's built-in POST /configs/geo endpoint.
-func (m *Manager) updateGeo(ctx context.Context) error {
-	m.mu.Lock()
-	secret := m.secret
-	running := m.running
-	m.mu.Unlock()
-
-	if !running {
-		return errors.New("mihomo 内核当前未运行")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://%s/configs/geo", m.controllerAddr), nil)
-	if err != nil {
-		return err
-	}
-	if secret != "" {
-		req.Header.Set("Authorization", "Bearer "+secret)
-	}
-	client := &http.Client{Timeout: 90 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("更新 Geo 数据库失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return fmt.Errorf("更新 Geo 数据库失败 (HTTP %d): %s", resp.StatusCode, string(body))
-	}
-	return nil
-}
-
 func (m *Manager) GetStatus(ctx context.Context) Status {
 	m.mu.Lock()
 	st := Status{
@@ -272,6 +278,9 @@ func (m *Manager) GetStatus(ctx context.Context) Status {
 		BinaryPath: m.binaryPath,
 		ConfigPath: m.ConfigPath(),
 		LastError:  m.lastError,
+	}
+	if st.Running && !m.started.IsZero() {
+		st.Uptime = int64(time.Since(m.started).Seconds())
 	}
 	secret := m.secret
 	m.mu.Unlock()
@@ -297,4 +306,22 @@ func (m *Manager) GetStatus(ctx context.Context) Status {
 		}
 	}
 	return st
+}
+
+// ResidentBytes reads only the managed child process, never the host total.
+func (m *Manager) ResidentBytes() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running || m.cmd == nil || m.cmd.Process == nil {
+		return 0
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/statm", m.cmd.Process.Pid))
+	if err != nil {
+		return 0
+	}
+	var size, rss int64
+	if _, err = fmt.Sscan(string(data), &size, &rss); err != nil {
+		return 0
+	}
+	return rss * int64(os.Getpagesize())
 }

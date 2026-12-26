@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { watch, onUnmounted, ref } from 'vue'
 import {
   Activity,
+  LayoutDashboard,
   FileCode2,
   Globe,
   Moon,
@@ -16,7 +17,7 @@ import {
 import { cn, formatBytes } from '@/lib/utils'
 import { wsUrl, type SystemStatus } from '@/lib/api'
 
-export type NavTab = 'proxies' | 'profiles' | 'connections' | 'rules' | 'logs' | 'settings'
+export type NavTab = 'overview' | 'proxies' | 'profiles' | 'connections' | 'rules' | 'logs' | 'settings'
 
 const props = defineProps<{
   activeTab: NavTab
@@ -32,6 +33,7 @@ const emit = defineEmits<{
 }>()
 
 const navItems: Array<{ id: NavTab; label: string; icon: any }> = [
+  { id: 'overview', label: '总览', icon: LayoutDashboard },
   { id: 'proxies', label: '代理', icon: Globe },
   { id: 'profiles', label: '配置管理', icon: FileCode2 },
   { id: 'connections', label: '连接', icon: Activity },
@@ -56,22 +58,28 @@ function connectTraffic() {
       } catch {}
     }
     ws.onclose = () => {
+      upSpeed.value = downSpeed.value = 0
       reconnectTimer = window.setTimeout(connectTraffic, 4000)
     }
   } catch {}
 }
 
-onMounted(connectTraffic)
-onUnmounted(() => {
+function disconnectTraffic() {
   if (reconnectTimer) clearTimeout(reconnectTimer)
+  if (ws) ws.onclose = null
   ws?.close()
-})
+}
+watch(() => props.activeTab === 'overview', hidden => {
+  if (hidden) disconnectTraffic()
+  else connectTraffic()
+}, { immediate: true })
+onUnmounted(disconnectTraffic)
 </script>
 
 <template>
-  <aside class="flex h-full w-60 shrink-0 flex-col border-r border-border bg-card/80 backdrop-blur-sm select-none">
+  <aside class="flex h-full w-16 md:w-60 overflow-y-auto shrink-0 flex-col border-r border-border bg-card/80 backdrop-blur-sm select-none">
     <!-- Brand (Icon + App Name only) -->
-    <div class="flex items-center gap-3 px-5 py-5">
+    <div class="flex items-center gap-3 px-3 md:px-5 py-5">
       <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#0f172a] border border-white/10 shadow-sm">
         <svg class="h-7 w-7" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
           <defs>
@@ -89,14 +97,14 @@ onUnmounted(() => {
           <circle cx="50" cy="43" r="4" fill="#38bdf8" />
         </svg>
       </div>
-      <div class="font-semibold text-base tracking-tight truncate">Clash One</div>
+      <div class="hidden md:block font-semibold text-base tracking-tight truncate">Clash One</div>
     </div>
 
     <!-- Navigation -->
     <nav class="flex-1 space-y-1 px-3 py-2">
       <button
         v-for="item in navItems"
-        :key="item.id"
+        :key="item.id" :title="item.label" :aria-label="item.label"
         type="button"
         @click="emit('update:activeTab', item.id)"
         :class="
@@ -110,13 +118,13 @@ onUnmounted(() => {
       >
         <span class="flex items-center gap-3">
           <component :is="item.icon" class="h-4 w-4" />
-          {{ item.label }}
+          <span class="hidden md:inline">{{ item.label }}</span>
         </span>
         <span
           v-if="item.id === 'profiles' && status?.profileCount"
           :class="
             cn(
-              'rounded-full px-1.5 py-0.5 text-[11px] leading-none',
+              'hidden md:inline rounded-full px-1.5 py-0.5 text-[11px] leading-none',
               activeTab === item.id ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
             )
           "
@@ -127,7 +135,7 @@ onUnmounted(() => {
     </nav>
 
     <!-- Realtime Traffic -->
-    <div class="mx-3 mb-3 rounded-xl border border-border bg-background/70 p-3 space-y-1.5">
+    <div v-if="activeTab !== 'overview'" class="hidden md:block mx-3 mb-3 rounded-xl border border-border bg-background/70 p-3 space-y-1.5">
       <div class="flex items-center justify-between text-xs">
         <span class="flex items-center gap-1 text-muted-foreground">
           <ArrowUp class="h-3.5 w-3.5 text-sky-500" /> 上传
@@ -147,7 +155,7 @@ onUnmounted(() => {
     </div>
 
     <!-- Bottom bar -->
-    <div class="flex items-center justify-between border-t border-border px-4 py-3">
+    <div class="flex flex-col md:flex-row items-center justify-between border-t border-border px-4 py-3">
       <button
         type="button"
         @click="emit('toggle-dark')"
@@ -155,7 +163,7 @@ onUnmounted(() => {
       >
         <Sun v-if="dark" class="h-4 w-4" />
         <Moon v-else class="h-4 w-4" />
-        {{ dark ? '浅色模式' : '深色模式' }}
+        <span class="sr-only md:not-sr-only">{{ dark ? '浅色模式' : '深色模式' }}</span>
       </button>
       <button
         v-if="authRequired"
