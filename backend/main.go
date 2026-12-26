@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -39,7 +40,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = mgr.LoadInstallKey(os.Getenv("CORE_DATA_DIR"), ""); err != nil {
+	coreDataDir := envOr("CORE_DATA_DIR", filepath.Join(dataDir, "core"))
+	if err = mgr.LoadInstallKey(coreDataDir, ""); err != nil {
 		log.Fatalf("读取内核校验密钥失败: %v", err)
 	}
 	settings := st.GetSettings()

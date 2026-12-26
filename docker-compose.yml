@@ -9,7 +9,6 @@ services:
       - "7893:7893"   # Clash One Web 管理面板
     volumes:
       - ./data:/config
-      - core-key:/var/lib/clash-one
     environment:
       - TZ=Asia/Shanghai
     # 如需开启 TUN 透明代理模式，取消下方注释：
@@ -17,6 +16,3 @@ services:
     #   - NET_ADMIN
     # devices:
     #   - /dev/net/tun:/dev/net/tun
-
-volumes:
-  core-key:

@@ -2,7 +2,7 @@ name: Build and Publish Docker Image
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["[0-9]*", "v*"]
 
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
             ghcr.io/${{ github.repository }}
             ${{ github.repository_owner }}/clash-one
           tags: |
-            type=ref,event=tag
+            type=semver,pattern={{version}}
             type=raw,value=latest
 
       - name: Build and push multi-arch Docker image

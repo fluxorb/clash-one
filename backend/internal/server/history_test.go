@@ -28,7 +28,7 @@ func TestHistoryWindow(t *testing.T) {
 	if h.size != 0 {
 		t.Fatal("expired samples retained")
 	}
-	if !newer("v1.19.10", "v1.19.9") || newer("v1.19.9", "v1.19.10") || newer("v1.0.0-alpha", "v0.9.0") {
+	if !newer("v1.19.10", "v1.19.9") || newer("v1.19.9", "v1.19.10") || newer("v1.0.0-alpha", "v0.9.0") || !newer("1.6.0", "v1.5.0") || newer("1.5.0", "v1.5.0") {
 		t.Fatal("version order")
 	}
 	if asn, isp := parseASOrg("AS13335 Cloudflare, Inc."); asn != 13335 || isp != "Cloudflare, Inc." {

@@ -35,9 +35,7 @@ FROM alpine:3.23
 RUN apk add --no-cache ca-certificates tzdata iptables
 COPY --from=resources --chmod=0755 /out/mihomo /mihomo
 COPY --from=resources /out/geo-backup.tar.gz /opt/clash-one/geo-backup.tar.gz
-RUN mkdir -p /var/lib/clash-one && chown 1000:1000 /var/lib/clash-one && chmod 700 /var/lib/clash-one
-VOLUME ["/config", "/var/lib/clash-one"]
-ENV CORE_DATA_DIR=/var/lib/clash-one
+VOLUME ["/config"]
 LABEL org.opencontainers.image.title="Clash One" \
       org.opencontainers.image.version="v1.5.0" \
       org.opencontainers.image.source="https://github.com/fluxorb/clash-one" \

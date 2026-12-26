@@ -228,13 +228,13 @@ type releases struct {
 	panel                string
 }
 
-var stableTag = regexp.MustCompile(`^v[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
+var stableTag = regexp.MustCompile(`^v?[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}$`)
 
 func newer(a, b string) bool {
 	if !stableTag.MatchString(a) || !stableTag.MatchString(b) {
 		return false
 	}
-	x, y := strings.Split(a[1:], "."), strings.Split(b[1:], ".")
+	x, y := strings.Split(strings.TrimPrefix(a, "v"), "."), strings.Split(strings.TrimPrefix(b, "v"), ".")
 	for i := range x {
 		m, _ := strconv.Atoi(x[i])
 		n, _ := strconv.Atoi(y[i])

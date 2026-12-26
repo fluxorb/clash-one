@@ -16,7 +16,6 @@ docker run -d \
   -p 7893:7893 \
   -v "$(pwd)/data:/config" \
   -e TZ=Asia/Shanghai \
-  -v clash-one-core-key:/var/lib/clash-one \
   fluxorb/clash-one:latest
 ```
 
@@ -35,7 +34,6 @@ services:
       - "7893:7893" # Clash One Web 管理面板
     volumes:
       - ./data:/config
-      - core-key:/var/lib/clash-one
     environment:
       - TZ=Asia/Shanghai
     # 如需开启 TUN 透明代理模式，取消下方注释：
@@ -43,9 +41,6 @@ services:
     #   - NET_ADMIN
     # devices:
     #   - /dev/net/tun:/dev/net/tun
-
-volumes:
-  core-key:
 ```
 
 在文件所在目录启动服务。
@@ -60,8 +55,7 @@ docker compose up -d
 | --- | --- |
 | `7893` | Web 管理面板 |
 | `7890` | HTTP 和 SOCKS5 混合代理 |
-| `./data:/config` | 保存订阅、设置、账号认证、节点选择和 Geo 数据库。重建容器时沿用原目录 |
-| `/var/lib/clash-one` | 内核校验密钥卷，重建时保留并与配置目录分开存放 |
+| `./data:/config` | 保存订阅、设置、账号认证、节点选择、内核文件及 Geo 数据库。重建容器时沿用原目录 |
 
 ## 账号与安全
 
