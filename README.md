@@ -1,9 +1,22 @@
-# Clash One
+<div align="center">
+  <img src="./clash-one-avatar.png" alt="Clash One" width="108" />
+  <h1>Clash One</h1>
+  <p>面向 Docker 与 NAS 的单容器 Mihomo 代理管理面板（<code>linux/amd64</code> / <code>linux/arm64</code>）</p>
+  <p>
+    <strong>简体中文</strong> · <a href="./docs/README_en.md">English</a>
+  </p>
+</div>
 
 **Clash One** 是一款专为 Docker 与 NAS 打造的开源 Web 代理管理面板，内置 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核。它提供简洁现代的中文界面与接近桌面端 Clash Verge 的操作体验，将内核运行、多协议节点解析、订阅聚合、原生分流与在线维护集成在单个轻量容器中。
 
 > [!IMPORTANT]
 > 本项目仅供个人学习与合规网络管理使用，不提供任何代理节点或订阅服务。请勿将其用于非法用途。
+
+## 界面预览
+
+| Dark | Light |
+| --- | --- |
+| ![深色主题预览](./docs/preview_dark.png) | ![浅色主题预览](./docs/preview_light.png) |
 
 ## 功能
 
@@ -72,14 +85,6 @@ docker compose up -d
 | `7893` | Web 管理面板 |
 | `7890` | HTTP / SOCKS5 混合代理 |
 | `./data:/config` | 保存订阅、设置、管理员认证（`auth.json`）、节点选择、内核文件及 Geo 数据库，重建容器时沿用原目录 |
-
-## 自行构建
-
-可通过构建参数 `MIHOMO_VERSION` 指定内置内核版本（默认 `v1.19.36`），构建阶段需能访问 GitHub 官方发布资源：
-
-```bash
-docker build --build-arg MIHOMO_VERSION=v1.19.36 -t clash-one:local .
-```
 
 ## 项目信息与致谢
 
