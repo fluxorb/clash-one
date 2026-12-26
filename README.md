@@ -1,6 +1,22 @@
 # Clash One
 
-面向 Docker 和 NAS 的代理管理面板，内置 Mihomo，支持 `linux/amd64` 和 `linux/arm64`。可在本地解析节点、聚合多个订阅，并按机场查看流量和到期时间。
+**Clash One** 是一款专为 Docker 与 NAS 打造的开源 Web 代理管理面板，内置 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核。它提供简洁现代的中文界面与接近桌面端 Clash Verge 的操作体验，将内核运行、多协议节点解析、订阅聚合、原生分流与在线维护集成在单个轻量容器中。
+
+> [!IMPORTANT]
+> 本项目仅供个人学习与合规网络管理使用，不提供任何代理节点或订阅服务。请勿将其用于非法用途。
+
+## 功能
+
+- **单容器轻量一体**——基于 Alpine Linux，内置官方 Mihomo 内核（默认 `v1.19.36`）与四套 Geo 数据库，原生支持 `linux/amd64` 与 `linux/arm64`，仅需挂载单个 `/config` 目录即可持久化全部数据。
+- **纯本地多协议解析**——支持直接粘贴单条或多条节点链接（VLESS / REALITY、VMess、Trojan、Shadowsocks、Hysteria2、TUIC、SOCKS5、HTTP(S)）、Base64 订阅与 Clash YAML 自动识别，无需借助第三方在线转换网站。
+- **多订阅聚合与流量统计**——支持多机场订阅与固定节点混贴聚合、定时/手动更新与失败保留快照，按机场来源独立展示剩余可用流量、已用额度与到期时间。
+- **内置原生分流模板**——基于 Mihomo 原生 `GEOSITE / GEOIP` 与 `include-all` 动态过滤，提供「ACL4SSR 增强版」与「全球地区智能分流」，涵盖 AI 服务、GitHub、电报、国外媒体、微软、苹果等主流分组；单订阅也支持关闭模板以保留原分流规则。
+- **实时总览与连通性检测**——保留最近 1 小时上传/下载速率、TCP/UDP 连接趋势与内核内存采样；内置常用网站延迟测试、内核 DNS 查询，以及每 30 秒自动检测并支持多源降级（`ipwho.is` → `ip.sb` → `ipinfo.io`）的出口 IP 监控。
+- **内核与 Geo 数据库在线维护**——可在面板内查看并切换 Mihomo 官方稳定版（实时下载进度、SHA-256 校验与失败回滚）；四套 Geo 数据库（`geoip.dat`、`geosite.dat`、`geoip.metadb`、`ASN.mmdb`）支持离线自动恢复、单独/全量更新与定时更新。
+- **安全热重载与在线编辑器**——所有配置变更先经内核校验再落盘热重载，坏订阅或错误配置自动回滚；内置支持行号、YAML 语法高亮、缩略图与全屏模式的在线编辑器。
+- **灵活的网络与透明代理**——提供 HTTP/SOCKS5 混合代理端口、局域网共享（`allow-lan`）、Fake-IP DNS、TCP 并发、IPv6 与 TUN 透明网关模式，支持一键复制其他 Docker 容器代理环境变量。
+- **网页统一认证**——Web 界面为唯一的管理员初始化与修改账号密码入口，无需配置容器环境变量或命令行初始化码；忘记密码时只需删除挂载目录中的 `auth.json` 并重启容器即可重新初始化，不影响已有订阅与节点。
+- **全中文界面与日常监控**——支持浅色与深色主题自动记忆，提供代理节点延迟测速、活跃连接管理、分流规则检索与内核实时日志流。
 
 ## 快速部署
 
@@ -21,7 +37,7 @@ docker run -d \
 
 ### 方式二：Docker Compose（推荐）
 
-将以下内容保存为 `docker-compose.yml`。
+将以下内容保存为 `docker-compose.yml`：
 
 ```yaml
 services:
@@ -43,44 +59,32 @@ services:
     #   - /dev/net/tun:/dev/net/tun
 ```
 
-在文件所在目录启动服务。
+在文件所在目录启动服务：
 
 ```bash
 docker compose up -d
 ```
 
-## 端口与数据
+## 端口与数据挂载
 
 | 配置 | 用途 |
 | --- | --- |
 | `7893` | Web 管理面板 |
-| `7890` | HTTP 和 SOCKS5 混合代理 |
-| `./data:/config` | 保存订阅、设置、账号认证、节点选择、内核文件及 Geo 数据库。重建容器时沿用原目录 |
+| `7890` | HTTP / SOCKS5 混合代理 |
+| `./data:/config` | 保存订阅、设置、管理员认证（`auth.json`）、节点选择、内核文件及 Geo 数据库，重建容器时沿用原目录 |
 
-## 账号与安全
+## 自行构建
 
-密码至少 8 个字符，Web 界面是唯一的初始化和修改账号密码入口（不支持通过容器环境变量或命令行初始化/重置）。可在「设置 → 账号与密码」修改用户名或密码。勾选「记住登录状态」可在关闭浏览器后保持登录，服务重启后需要重新登录。如忘记密码，直接删除宿主机挂载数据目录中的 `auth.json`（如 `./data/auth.json`）并重启容器，即可在网页重新创建管理员账号，不会影响订阅和节点。
+可通过构建参数 `MIHOMO_VERSION` 指定内置内核版本（默认 `v1.19.36`），构建阶段需能访问 GitHub 官方发布资源：
 
-已启用配置时，总览默认每 30 秒通过当前代理策略查询出口 IP 信息（优先 ipwho.is，失败或限流时自动降级至 ip.sb / ipinfo.io，切换节点、模式或配置后立即刷新）。可在出口 IP 卡片关闭自动刷新，偏好保存在当前浏览器。
+```bash
+docker build --build-arg MIHOMO_VERSION=v1.19.36 -t clash-one:local .
+```
 
-镜像基于 Alpine Linux，内置 Mihomo 和四个 Geo 数据库。首次启动直接解压到 `/config/geodata/`，后续启动和重载仅修复缺失或损坏的文件。远程订阅和外部规则仍需联网。
-
-**目录变化**　新版本的四个数据库与内核缓存 `cache.db` 位于 `/config/geodata/`。不迁移或删除原先放在 `/config` 根目录的数据库与缓存，首次切换后可能需要重新选择节点。面板配置仍在 `/config/state.json`，挂载方式不变。
-
-## 内核与数据库更新
-
-在「设置」中打开「内核管理」。默认通过当前内核代理访问 GitHub 官方源，代理不可用时不会自动直连。已启用配置时，容器启动后第 1 分钟和第 10 分钟各检查一次面板和内核版本，此后每 24 小时检查一次。点击总览的黄色内核更新按钮可直接选择已查到的版本，确认后才下载安装。面板更新按钮打开对应的发布说明。
-
-Geo 数据库支持单独更新、全部更新和恢复内置文件。自动更新默认关闭，可在「更新设置」中选择周期和容器时间，默认每 7 天 04:00 更新。
-
-登录后，点击「检查版本」可选择 Mihomo 官方稳定版。列表最多显示 10 项，官方最新版置顶，保留当前版本。下载时显示文件进度，下载完成后校验文件与当前配置，切换失败会尝试回滚。内核或数据库切换会短暂中断代理。下载的内核存放在 `/config/core/`，更改面板密码不会切换内核。更换内置版本或丢失校验密钥后会回到内置内核。
-
-自行构建时可通过构建参数 `MIHOMO_VERSION` 指定内置版本，默认为 `v1.19.36`。构建阶段需能访问 GitHub 官方发布资源。
-
-## 项目信息
+## 项目信息与致谢
 
 [GitHub](https://github.com/fluxorb/clash-one) · [Docker Hub](https://hub.docker.com/r/fluxorb/clash-one) · [问题反馈](https://github.com/fluxorb/clash-one/issues)
 
-本项目采用 [GPL-3.0](LICENSE)，基于 [Mihomo](https://github.com/MetaCubeX/mihomo)，界面参考 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev)。项目独立开发，不提供代理节点或订阅服务。
+本项目采用 [GPL-3.0](LICENSE) 开源协议，基于 [Mihomo](https://github.com/MetaCubeX/mihomo) 内核；界面交互参考 [Clash Verge Rev](https://github.com/clash-verge-rev/clash-verge-rev)，总览监控与在线更新思路参考 [3X-UI](https://github.com/MHSanaei/3x-ui)。项目独立开发，不提供代理节点或订阅服务。
 
 Geo 数据来自 [MetaCubeX/meta-rules-dat](https://github.com/MetaCubeX/meta-rules-dat)。This product includes GeoLite2 data created by MaxMind, available from [MaxMind](https://www.maxmind.com/).
