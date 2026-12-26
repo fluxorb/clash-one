@@ -28,14 +28,6 @@ func main() {
 	mihomoBin := envOr("MIHOMO_BIN", "mihomo")
 	controllerAddr := envOr("MIHOMO_CONTROLLER", "127.0.0.1:9090")
 	webAddr := envOr("WEB_ADDR", ":7893")
-	if len(os.Args) > 1 && os.Args[1] == "reset-auth" {
-		if err := server.ResetAccount(dataDir); err != nil {
-			log.Fatal(err)
-		}
-		log.Print("已安排重置管理员，请重启容器并从日志获取新初始化码")
-		return
-	}
-	webPassword := os.Getenv("WEB_PASSWORD")
 
 	st, err := store.New(dataDir)
 	if err != nil {
@@ -43,14 +35,13 @@ func main() {
 	}
 
 	mgr := mihomo.NewManager(mihomoBin, dataDir, controllerAddr)
-	accounts, err := server.OpenAccounts(dataDir, os.Getenv("WEB_USERNAME"), webPassword)
+	accounts, err := server.OpenAccounts(dataDir)
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err = mgr.LoadInstallKey(os.Getenv("CORE_DATA_DIR"), webPassword); err != nil {
+	if err = mgr.LoadInstallKey(os.Getenv("CORE_DATA_DIR"), ""); err != nil {
 		log.Fatalf("读取内核校验密钥失败: %v", err)
 	}
-	os.Unsetenv("WEB_PASSWORD")
 	settings := st.GetSettings()
 	mgr.SetSecret(settings.ControllerSecret)
 

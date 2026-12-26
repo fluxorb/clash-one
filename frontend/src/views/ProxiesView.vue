@@ -29,12 +29,22 @@ const modeOptions = [
 
 const groups = computed(() => {
   const map = proxiesMap.value
+  const globalOrder: string[] = Array.isArray(map.GLOBAL?.all) ? map.GLOBAL.all : []
+  const orderIndex = new Map<string, number>()
+  globalOrder.forEach((name, idx) => orderIndex.set(name, idx))
   const list: any[] = []
   for (const [name, item] of Object.entries(map)) {
     if (!item || !Array.isArray(item.all)) continue
     if (name === 'GLOBAL' && mode.value !== 'global') continue
     list.push({ ...item, name })
   }
+  list.sort((a, b) => {
+    if (a.name === 'GLOBAL') return -1
+    if (b.name === 'GLOBAL') return 1
+    const ia = orderIndex.has(a.name) ? orderIndex.get(a.name)! : Number.MAX_SAFE_INTEGER
+    const ib = orderIndex.has(b.name) ? orderIndex.get(b.name)! : Number.MAX_SAFE_INTEGER
+    return ia - ib
+  })
   return list
 })
 

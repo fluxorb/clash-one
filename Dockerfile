@@ -20,7 +20,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -ldflags="-s -w
 
 # Fetch and verify official releases natively, including when cross-compiling.
 FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS resources
-ARG MIHOMO_VERSION=v1.19.35
+ARG MIHOMO_VERSION=v1.19.36
 ARG TARGETARCH
 WORKDIR /src/backend
 COPY backend/go.mod backend/go.sum ./
@@ -39,7 +39,7 @@ RUN mkdir -p /var/lib/clash-one && chown 1000:1000 /var/lib/clash-one && chmod 7
 VOLUME ["/config", "/var/lib/clash-one"]
 ENV CORE_DATA_DIR=/var/lib/clash-one
 LABEL org.opencontainers.image.title="Clash One" \
-      org.opencontainers.image.version="v1.4.0" \
+      org.opencontainers.image.version="v1.5.0" \
       org.opencontainers.image.source="https://github.com/fluxorb/clash-one" \
       org.opencontainers.image.description="All-in-one Docker/NAS Web dashboard & local subscription manager powered by Mihomo" \
       org.opencontainers.image.licenses="GPL-3.0"

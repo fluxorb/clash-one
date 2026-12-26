@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { toast } from '@/lib/toast'
-import { Copy, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
+import { ChevronDown, Copy, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
 import AccountSettings from '@/components/AccountSettings.vue'
 import ResourceUpdates from '@/components/ResourceUpdates.vue'
 import Button from '@/components/ui/Button.vue'
@@ -17,6 +17,7 @@ const saving = ref(false)
 const reloading = ref(false)
 const restarting = ref(false)
 const maintaining = ref(false)
+const portError = ref('')
 
 const form = reactive<Settings>({
   mixedPort: 7890,
@@ -52,6 +53,12 @@ async function load() {
 }
 
 async function save() {
+  const port = Number(form.mixedPort)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    portError.value = '请填写 1 至 65535 之间的有效端口号'
+    return
+  }
+  portError.value = ''
   saving.value = true
   try {
     const res = await api.updateSettings({ ...form })
@@ -125,6 +132,9 @@ onMounted(load)
       </Button>
     </div>
 
+    <!-- Account & Password -->
+    <AccountSettings />
+
     <!-- Network Settings -->
     <Card class="p-5 space-y-4">
       <h2 class="font-semibold text-base">代理与网络</h2>
@@ -136,21 +146,32 @@ onMounted(load)
             type="number"
             min="1"
             max="65535"
-            class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+            :aria-invalid="!!portError"
+            :class="[
+              'flex h-9 w-full rounded-lg border bg-background px-3 text-sm font-mono focus:outline-none focus:ring-2',
+              portError
+                ? 'border-destructive ring-2 ring-destructive/20 focus:ring-destructive/40'
+                : 'border-input focus:ring-ring',
+            ]"
+            @input="portError = ''"
           />
+          <p v-if="portError" class="text-xs text-destructive">{{ portError }}</p>
         </div>
         <div class="space-y-1.5">
           <label class="text-sm font-medium">日志级别</label>
-          <select
-            v-model="form.logLevel"
-            class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-          >
-            <option value="debug">debug</option>
-            <option value="info">info</option>
-            <option value="warning">warning</option>
-            <option value="error">error</option>
-            <option value="silent">silent</option>
-          </select>
+          <div class="relative">
+            <select
+              v-model="form.logLevel"
+              class="w-full appearance-none rounded-lg border border-input bg-background py-[7px] pl-3 pr-8 text-sm leading-5 focus:outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="debug">debug</option>
+              <option value="info">info</option>
+              <option value="warning">warning</option>
+              <option value="error">error</option>
+              <option value="silent">silent</option>
+            </select>
+            <ChevronDown class="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          </div>
         </div>
       </div>
 
@@ -211,7 +232,7 @@ onMounted(load)
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">软件版本</span>
-          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.4.0' }}</span>
+          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.5.0' }}</span>
         </div>
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">Mihomo 内核版本</span>
@@ -239,8 +260,6 @@ onMounted(load)
       <ResourceUpdates v-model:busy="maintaining" :disabled="reloading || restarting || saving"
         :current="status?.mihomo.version" :cached="status?.coreVersions" @saved="Object.assign(form, $event)" @changed="emit('changed')" />
     </Card>
-
-    <AccountSettings />
 
     <!-- Docker Proxy Helper -->
     <Card class="p-5 space-y-3">

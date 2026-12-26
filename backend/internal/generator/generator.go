@@ -281,13 +281,19 @@ func buildACL4SSRGroups() []map[string]any {
 			"include-all": true,
 		},
 		{
-			"name":        "🌍 国外媒体",
+			"name":        "🐱 GitHub",
+			"type":        "select",
+			"proxies":     []string{"🚀 节点选择", "♻️ 自动选择", "🎯 全球直连"},
+			"include-all": true,
+		},
+		{
+			"name":        "📲 电报信息",
 			"type":        "select",
 			"proxies":     []string{"🚀 节点选择", "♻️ 自动选择"},
 			"include-all": true,
 		},
 		{
-			"name":        "📲 电报信息",
+			"name":        "🌍 国外媒体",
 			"type":        "select",
 			"proxies":     []string{"🚀 节点选择", "♻️ 自动选择"},
 			"include-all": true,
@@ -303,19 +309,19 @@ func buildACL4SSRGroups() []map[string]any {
 			"proxies": []string{"🎯 全球直连", "🚀 节点选择", "♻️ 自动选择"},
 		},
 		{
-			"name":    "🛑 全球拦截",
-			"type":    "select",
-			"proxies": []string{"REJECT", "DIRECT"},
-		},
-		{
 			"name":    "🎯 全球直连",
 			"type":    "select",
 			"proxies": []string{"DIRECT", "🚀 节点选择"},
 		},
 		{
+			"name":    "🛑 全球拦截",
+			"type":    "select",
+			"proxies": []string{"REJECT", "DIRECT"},
+		},
+		{
 			"name":    "🐟 漏网之鱼",
 			"type":    "select",
-			"proxies": []string{"🚀 节点选择", "🎯 全球直连", "♻️ 自动选择"},
+			"proxies": []string{"🚀 节点选择", "♻️ 自动选择", "🎯 全球直连"},
 		},
 	}
 }
@@ -375,13 +381,14 @@ func buildRegionalAutoGroups(proxies []map[string]any) []map[string]any {
 			"tolerance":   50,
 		},
 		{"name": "🤖 AI 服务", "type": "select", "proxies": serviceCandidates},
-		{"name": "🌍 国外媒体", "type": "select", "proxies": serviceCandidates},
+		{"name": "🐱 GitHub", "type": "select", "proxies": append(append([]string{}, serviceCandidates...), "🎯 全球直连")},
 		{"name": "📲 电报信息", "type": "select", "proxies": serviceCandidates},
+		{"name": "🌍 国外媒体", "type": "select", "proxies": serviceCandidates},
 		{"name": "Ⓜ️ 微软服务", "type": "select", "proxies": []string{"🎯 全球直连", "🚀 节点选择", "♻️ 自动选择"}},
 		{"name": "🍎 苹果服务", "type": "select", "proxies": []string{"🎯 全球直连", "🚀 节点选择", "♻️ 自动选择"}},
-		{"name": "🛑 全球拦截", "type": "select", "proxies": []string{"REJECT", "DIRECT"}},
 		{"name": "🎯 全球直连", "type": "select", "proxies": []string{"DIRECT", "🚀 节点选择"}},
-		{"name": "🐟 漏网之鱼", "type": "select", "proxies": []string{"🚀 节点选择", "🎯 全球直连", "♻️ 自动选择"}},
+		{"name": "🛑 全球拦截", "type": "select", "proxies": []string{"REJECT", "DIRECT"}},
+		{"name": "🐟 漏网之鱼", "type": "select", "proxies": []string{"🚀 节点选择", "♻️ 自动选择", "🎯 全球直连"}},
 	}
 
 	for _, spec := range activeRegions {
@@ -439,13 +446,13 @@ func buildNativeRules(hasRemoteNodes bool) []string {
 		"GEOSITE,disney,🌍 国外媒体",
 		"GEOSITE,spotify,🌍 国外媒体",
 		"GEOSITE,bahamut,🌍 国外媒体",
+		"GEOSITE,github,🐱 GitHub",
 		"GEOSITE,microsoft@cn,🎯 全球直连",
 		"GEOSITE,microsoft,Ⓜ️ 微软服务",
 		"GEOSITE,apple@cn,🎯 全球直连",
 		"GEOSITE,apple,🍎 苹果服务",
 		"GEOSITE,google,🚀 节点选择",
 		"GEOIP,google,🚀 节点选择,no-resolve",
-		"GEOSITE,github,🚀 节点选择",
 		"GEOSITE,geolocation-!cn,🚀 节点选择",
 		"GEOSITE,cn,🎯 全球直连",
 		"GEOIP,cn,🎯 全球直连",

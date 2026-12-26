@@ -7,7 +7,6 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,12 +17,14 @@ import (
 	"unicode/utf8"
 )
 
+const defaultSessionDays = 7
+
 type credentials struct {
 	Username   string `json:"username"`
 	Salt       string `json:"salt"`
 	Hash       []byte `json:"pbkdf2_sha256"`
 	Iterations int    `json:"iterations"`
-	Days       int    `json:"days"`
+	Days       int    `json:"days,omitempty"`
 }
 type session struct {
 	ctx      context.Context
@@ -31,12 +32,16 @@ type session struct {
 	remember bool
 }
 type Accounts struct {
-	mu         sync.Mutex
-	path, code string
-	user       credentials
-	sessions   map[string]session
-	attempts   int
-	retry      time.Time
+	mu       sync.Mutex
+	path     string
+	user     credentials
+	sessions map[string]session
+	attempts int
+	retry    time.Time
+}
+
+func (a *Accounts) needsSetup() bool {
+	return len(a.user.Hash) == 0
 }
 
 func derive(password string, c credentials) []byte {
@@ -49,15 +54,12 @@ func derive(password string, c credentials) []byte {
 func validName(name string) bool {
 	return name != "" && utf8.RuneCountInString(name) <= 48 && strings.IndexFunc(name, unicode.IsControl) < 0
 }
-func (a *Accounts) save(name, password string, days int) error {
+func (a *Accounts) save(name, password string) error {
 	if !validName(name) {
 		return errors.New("用户名需要 1 至 48 个可见字符")
 	}
-	if days != 1 && days != 7 && days != 30 {
-		return errors.New("登录有效期无效")
-	}
 	c := a.user
-	c.Username, c.Days = name, days
+	c.Username, c.Days = name, defaultSessionDays
 	if password != "" || len(c.Hash) == 0 {
 		if utf8.RuneCountInString(strings.TrimSpace(password)) < 8 || len(password) > 1024 {
 			return errors.New("密码至少 8 个字符，最多 1024 字节")
@@ -77,46 +79,24 @@ func (a *Accounts) save(name, password string, days int) error {
 		return errors.New("保存管理员配置失败")
 	}
 	a.user = c
-	a.code = ""
 	return nil
 }
 
-// Only the container operator can initiate recovery. The code changes on each start.
-func ResetAccount(dir string) error {
-	return os.WriteFile(filepath.Join(dir, ".reset-auth"), nil, 0600)
-}
-
-func OpenAccounts(dir, name, password string) (*Accounts, error) {
+func OpenAccounts(dir string) (*Accounts, error) {
 	a := &Accounts{path: filepath.Join(dir, "auth.json"), sessions: make(map[string]session)}
-	marker := filepath.Join(dir, ".reset-auth")
-	_, resetErr := os.Lstat(marker)
-	if resetErr == nil {
-		if err := os.Rename(marker, a.path); err != nil {
-			return nil, err
-		}
-	} else if !os.IsNotExist(resetErr) {
-		return nil, resetErr
-	}
 	data, err := os.ReadFile(a.path)
 	switch {
 	case os.IsNotExist(err):
-		if password != "" {
-			if name == "" {
-				name = "admin"
-			}
-			return a, a.save(strings.TrimSpace(name), password, 7)
-		}
+		return a, nil
 	case err != nil:
 		return nil, err
 	case len(data) > 0:
 		c := &a.user
-		if json.Unmarshal(data, c) != nil || !validName(c.Username) || len(c.Hash) != 32 || len(c.Salt) != 32 || c.Iterations != 600000 || (c.Days != 1 && c.Days != 7 && c.Days != 30) {
-			return nil, errors.New("管理员配置损坏，请执行本地 reset-auth 后重启")
+		if json.Unmarshal(data, c) != nil || !validName(c.Username) || len(c.Hash) != 32 || len(c.Salt) != 32 || c.Iterations != 600000 {
+			return nil, errors.New("管理员配置损坏，请删除数据目录中的 auth.json 后重启")
 		}
 		return a, nil
 	}
-	a.code = randomHex(12)
-	log.Printf("[auth] 管理员一次性初始化码 %s", a.code)
 	return a, nil
 }
 
@@ -152,7 +132,7 @@ func (a *Accounts) issue(w http.ResponseWriter, r *http.Request, remember bool) 
 			break
 		}
 	}
-	ttl := time.Duration(a.user.Days) * 24 * time.Hour
+	ttl := defaultSessionDays * 24 * time.Hour
 	ctx, cancel := context.WithTimeout(context.Background(), ttl)
 	token := randomHex(32)
 	a.sessions[token] = session{ctx, cancel, remember}
@@ -189,10 +169,9 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	_, _, ok := a.current(r)
-	status := map[string]any{"authRequired": true, "authenticated": ok, "setup": a.code != ""}
+	status := map[string]any{"authRequired": true, "authenticated": ok, "setup": a.needsSetup()}
 	if ok {
 		status["username"] = a.user.Username
-		status["days"] = a.user.Days
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, status)
@@ -200,9 +179,8 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	a := s.accounts
 	var req struct {
-		Username, Password, Code, Current string
-		Days                              int
-		Remember                          bool
+		Username, Password, Current string
+		Remember                    bool
 	}
 	fail := func(status int, msg string) { writeJSON(w, status, map[string]string{"error": msg}) }
 	if r.URL.Path != "/api/auth/logout" && json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&req) != nil {
@@ -236,21 +214,17 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 	req.Username = strings.TrimSpace(req.Username)
 	switch r.URL.Path {
 	case "/api/auth/setup":
-		if a.code == "" {
+		if !a.needsSetup() {
 			fail(409, "管理员已初始化")
 			return
 		}
-		if subtle.ConstantTimeCompare([]byte(a.code), []byte(strings.TrimSpace(req.Code))) != 1 {
-			reject("初始化码不正确")
-			return
-		}
-		if err := a.save(req.Username, req.Password, 7); err != nil {
+		if err := a.save(req.Username, req.Password); err != nil {
 			fail(400, err.Error())
 			return
 		}
 		a.issue(w, r, req.Remember)
 	case "/api/auth/login":
-		if a.code != "" {
+		if a.needsSetup() {
 			fail(409, "请先初始化管理员")
 			return
 		}
@@ -275,7 +249,7 @@ func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth/revoke" {
 			a.revoke(key)
 		} else {
-			if err := a.save(req.Username, req.Password, req.Days); err != nil {
+			if err := a.save(req.Username, req.Password); err != nil {
 				fail(400, err.Error())
 				return
 			}

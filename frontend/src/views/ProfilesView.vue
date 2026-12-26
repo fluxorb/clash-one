@@ -59,6 +59,21 @@ const submitting = ref(false)
 const previewing = ref(false)
 const previewResult = ref<PreviewResult | null>(null)
 const showAdvanced = ref(false)
+const nameInputRef = ref<HTMLInputElement | null>(null)
+const urlInputRef = ref<HTMLTextAreaElement | null>(null)
+const rawContentInputRef = ref<HTMLTextAreaElement | null>(null)
+const formErrors = reactive({
+  name: '',
+  url: '',
+  rawContent: '',
+})
+const fileEditorError = ref('')
+
+function clearFormErrors() {
+  formErrors.name = ''
+  formErrors.url = ''
+  formErrors.rawContent = ''
+}
 
 const form = reactive({
   name: '',
@@ -156,11 +171,14 @@ function openCreate(type: 'remote' | 'local') {
   form.activate = true
   previewResult.value = null
   showAdvanced.value = false
+  clearFormErrors()
   modalOpen.value = true
 }
 
 function handleTypeChange(nextType: 'remote' | 'local') {
   form.type = nextType
+  formErrors.url = ''
+  formErrors.rawContent = ''
   if (!editingId.value) {
     if (nextType === 'remote') {
       if (!form.updateInterval) form.updateInterval = 1440
@@ -197,6 +215,7 @@ function openEdit(p: Profile) {
   form.activate = false
   previewResult.value = null
   showAdvanced.value = false
+  clearFormErrors()
   modalOpen.value = true
 }
 
@@ -205,15 +224,17 @@ function openFileEditor(p: Profile) {
   fileEditorProfile.value = p
   fileEditorContent.value = p.rawContent || ''
   fileEditorFullscreen.value = false
+  fileEditorError.value = ''
   fileEditorOpen.value = true
 }
 
 async function handleSaveFile() {
   if (!fileEditorProfile.value) return
   if (!fileEditorContent.value.trim()) {
-    toast.warning('文件内容不能为空')
+    fileEditorError.value = '文件内容不能为空'
     return
   }
+  fileEditorError.value = ''
   fileEditorSaving.value = true
   try {
     const res = await api.updateProfile(fileEditorProfile.value.id, {
@@ -260,7 +281,13 @@ async function handlePreview() {
   const input = previewInput.value
   const options = previewOptions.value
   if (!input.trim()) {
-    toast.warning(form.type === 'local' ? '请粘贴节点链接' : '请填写订阅地址')
+    if (form.type === 'local') {
+      formErrors.rawContent = '请粘贴节点链接'
+      rawContentInputRef.value?.focus()
+    } else {
+      formErrors.url = '请填写订阅地址或节点链接'
+      urlInputRef.value?.focus()
+    }
     return
   }
   previewing.value = true
@@ -281,16 +308,22 @@ async function handlePreview() {
 }
 
 async function handleSubmit() {
+  clearFormErrors()
+  let firstInvalid: HTMLElement | null = null
   if (!form.name.trim()) {
-    toast.warning('请填写配置名称')
-    return
+    formErrors.name = '请填写配置名称'
+    firstInvalid ||= nameInputRef.value
   }
   if (form.type === 'remote' && !form.url.trim()) {
-    toast.warning('请填写订阅地址或节点链接')
-    return
+    formErrors.url = '请填写订阅地址或节点链接'
+    firstInvalid ||= urlInputRef.value
   }
   if (form.type === 'local' && !editingId.value && !form.rawContent.trim()) {
-    toast.warning('请粘贴节点链接')
+    formErrors.rawContent = '请粘贴节点链接'
+    firstInvalid ||= rawContentInputRef.value
+  }
+  if (formErrors.name || formErrors.url || formErrors.rawContent) {
+    firstInvalid?.focus()
     return
   }
   submitting.value = true
@@ -752,23 +785,35 @@ onBeforeUnmount(() => {
         <div class="grid gap-3 sm:grid-cols-2">
           <div class="space-y-1">
             <label class="text-xs font-medium text-muted-foreground">类型</label>
-            <select
-              :value="form.type"
-              @change="handleTypeChange(($event.target as HTMLSelectElement).value as 'remote' | 'local')"
-              class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-            >
-              <option value="remote">订阅</option>
-              <option value="local">节点</option>
-            </select>
+            <div class="relative">
+              <select
+                :value="form.type"
+                @change="handleTypeChange(($event.target as HTMLSelectElement).value as 'remote' | 'local')"
+                class="w-full appearance-none rounded-lg border border-input bg-background py-[7px] pl-3 pr-8 text-sm leading-5 focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <option value="remote">订阅</option>
+                <option value="local">节点</option>
+              </select>
+              <ChevronDown class="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            </div>
           </div>
           <div class="space-y-1">
             <label class="text-xs font-medium text-muted-foreground">名称</label>
             <input
+              ref="nameInputRef"
               v-model="form.name"
               type="text"
               placeholder="请输入配置名称"
-              class="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+              :aria-invalid="!!formErrors.name"
+              :class="cn(
+                'flex h-9 w-full rounded-lg border bg-background px-3 text-sm focus:outline-none focus:ring-2',
+                formErrors.name
+                  ? 'border-destructive ring-2 ring-destructive/20 focus:ring-destructive/40'
+                  : 'border-input focus:ring-ring'
+              )"
+              @input="formErrors.name = ''"
             />
+            <p v-if="formErrors.name" class="text-xs text-destructive">{{ formErrors.name }}</p>
           </div>
         </div>
 
@@ -776,12 +821,21 @@ onBeforeUnmount(() => {
         <div v-if="form.type === 'remote'" class="space-y-1">
           <label class="text-xs font-medium text-muted-foreground">订阅地址</label>
           <textarea
+            ref="urlInputRef"
             v-model="form.url"
             rows="5"
             placeholder="请粘贴订阅地址，每行一个或使用 | 分隔"
-            class="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-ring resize-y"
+            :aria-invalid="!!formErrors.url"
+            :class="cn(
+              'w-full rounded-lg border bg-background px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 resize-y',
+              formErrors.url
+                ? 'border-destructive ring-2 ring-destructive/20 focus:ring-destructive/40'
+                : 'border-input focus:ring-ring'
+            )"
+            @input="formErrors.url = ''"
           />
-          <p class="text-xs text-muted-foreground">{{ fixedOnly ? '仅包含固定节点，无需更新' : '支持多订阅聚合，可混合添加节点链接' }}</p>
+          <p v-if="formErrors.url" class="text-xs text-destructive">{{ formErrors.url }}</p>
+          <p v-else class="text-xs text-muted-foreground">{{ fixedOnly ? '仅包含固定节点，无需更新' : '支持多订阅聚合，可混合添加节点链接' }}</p>
         </div>
 
         <!-- Local raw content -->
@@ -790,13 +844,21 @@ onBeforeUnmount(() => {
             <label class="text-xs font-medium text-muted-foreground">节点链接</label>
           </div>
           <textarea
+            ref="rawContentInputRef"
             v-model="form.rawContent"
             rows="5"
             placeholder="请粘贴节点链接，每行一个或使用 | 分隔"
-            class="w-full rounded-lg border border-input bg-background p-3 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-ring"
+            :aria-invalid="!!formErrors.rawContent"
+            :class="cn(
+              'w-full rounded-lg border bg-background p-3 text-xs font-mono focus:outline-none focus:ring-2',
+              formErrors.rawContent
+                ? 'border-destructive ring-2 ring-destructive/20 focus:ring-destructive/40'
+                : 'border-input focus:ring-ring'
+            )"
+            @input="formErrors.rawContent = ''"
           />
-
-          <p class="text-xs text-muted-foreground">支持 VLESS、VMess、Trojan、SS、Hysteria2、TUIC、SOCKS5、HTTP(S)</p>
+          <p v-if="formErrors.rawContent" class="text-xs text-destructive">{{ formErrors.rawContent }}</p>
+          <p v-else class="text-xs text-muted-foreground">支持 VLESS、VMess、Trojan、SS、Hysteria2、TUIC、SOCKS5、HTTP(S)</p>
         </div>
         <div class="space-y-2">
           <Button variant="outline" size="sm" :disabled="previewing || !previewInput.trim()" @click="handlePreview">
@@ -977,11 +1039,15 @@ onBeforeUnmount(() => {
       :class="fileEditorFullscreen ? 'w-[95vw] max-w-[95vw] max-h-[94vh] overflow-hidden' : 'max-w-2xl overflow-hidden'"
     >
       <div class="space-y-3">
-        <YamlEditor
-          v-model="fileEditorContent"
-          v-model:fullscreen="fileEditorFullscreen"
-          height-class="h-[440px]"
-        />
+        <div :class="fileEditorError ? 'rounded-lg ring-2 ring-destructive/40' : ''">
+          <YamlEditor
+            v-model="fileEditorContent"
+            v-model:fullscreen="fileEditorFullscreen"
+            height-class="h-[440px]"
+            @update:model-value="fileEditorError = ''"
+          />
+        </div>
+        <p v-if="fileEditorError" class="text-xs text-destructive">{{ fileEditorError }}</p>
         <div class="flex items-center justify-between gap-2">
           <span class="text-xs text-muted-foreground">
             Tab 缩进 · 保存后自动校验并热重载内核

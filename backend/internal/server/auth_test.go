@@ -28,9 +28,12 @@ func TestAccountLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := OpenAccounts(dir, "", "")
+	a, err := OpenAccounts(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !a.needsSetup() {
+		t.Fatal("expected initial setup")
 	}
 	s := New(st, mihomo.NewManager("", dir, "127.0.0.1:1"), a)
 	call := func(path, body string, cookie *http.Cookie, status int) *httptest.ResponseRecorder {
@@ -46,8 +49,7 @@ func TestAccountLifecycle(t *testing.T) {
 		}
 		return w
 	}
-	input := `{"username":"admin","password":"test-only-123","code":"` + a.code + `","remember":true}`
-	call("setup", `{"code":"wrong"}`, nil, 401)
+	input := `{"username":"admin","password":"test-only-123","remember":true}`
 	call("setup", strings.Replace(input, "test-only-123", "short", 1), nil, 400)
 	one := call("setup", input, nil, 200).Result().Cookies()[0]
 	if !one.HttpOnly || one.MaxAge != 604800 {
@@ -59,9 +61,9 @@ func TestAccountLifecycle(t *testing.T) {
 	call("revoke", `{"current":"test-only-123"}`, one, 200)
 	call("account", `{}`, two, 401)
 	call("account", `{"current":"wrong"}`, one, 401)
-	change := `{"current":"test-only-123","username":"本地管理","password":"12345678","days":30}`
+	change := `{"current":"test-only-123","username":"本地管理","password":"12345678"}`
 	three := call("account", change, one, 200).Result().Cookies()[0]
-	if three.MaxAge != 2592000 {
+	if three.MaxAge != 604800 {
 		t.Fatal("duration")
 	}
 	call("account", change, one, 401)
@@ -71,7 +73,7 @@ func TestAccountLifecycle(t *testing.T) {
 	if strings.Contains(string(data), "12345678") {
 		t.Fatal("plaintext")
 	}
-	s.accounts, err = OpenAccounts(dir, "admin", "test-only-123")
+	s.accounts, err = OpenAccounts(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +82,11 @@ func TestAccountLifecycle(t *testing.T) {
 	if cookie.MaxAge != 0 {
 		t.Fatal("session cookie")
 	}
-	if err := ResetAccount(dir); err != nil {
+	if err := os.Remove(filepath.Join(dir, "auth.json")); err != nil {
 		t.Fatal(err)
 	}
-	reset, err := OpenAccounts(dir, "admin", "test-only-123")
-	if err != nil || reset.code == "" {
-		t.Fatal("recovery failed")
+	reset, err := OpenAccounts(dir)
+	if err != nil || !reset.needsSetup() {
+		t.Fatal("re-init after removing auth.json failed")
 	}
 }

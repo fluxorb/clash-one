@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Activity } from 'lucide-vue-next'
+import { Activity, ChevronDown } from 'lucide-vue-next'
 import Card from '@/components/ui/Card.vue'
 import Button from '@/components/ui/Button.vue'
 import { api } from '@/lib/api'
@@ -76,13 +76,24 @@ async function query() {
         </span>
       </button>
     </div>
-    <form v-else class="space-y-4 text-sm" @submit.prevent="query">
+    <form v-else class="space-y-4 text-sm" novalidate @submit.prevent="query">
       <div class="flex flex-wrap gap-2">
-        <input v-model.trim="domain" :disabled="querying" aria-label="查询域名" placeholder="输入域名" class="min-w-0 flex-1 rounded-lg border bg-background px-3" @input="answer = ''" />
-        <select v-model="type" :disabled="querying" aria-label="记录类型" class="rounded-lg border bg-background px-2" @change="answer = ''"><option>A</option><option>AAAA</option></select>
+        <input v-model.trim="domain" :disabled="querying" aria-label="查询域名" placeholder="输入域名"
+          :aria-invalid="!valid"
+          :class="[
+            'min-w-0 flex-1 rounded-lg border bg-background px-3 focus:outline-none focus:ring-2',
+            !valid ? 'border-destructive ring-2 ring-destructive/20 focus:ring-destructive/40' : 'border-input focus:ring-ring',
+          ]"
+          @input="answer = ''" />
+        <div class="relative">
+          <select v-model="type" :disabled="querying" aria-label="记录类型" class="appearance-none rounded-lg border border-input bg-background py-[7px] pl-2.5 pr-7 text-xs leading-4 focus:outline-none focus:ring-2 focus:ring-ring" @change="answer = ''"><option>A</option><option>AAAA</option></select>
+          <ChevronDown class="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        </div>
         <Button type="submit" size="sm" :disabled="!valid || querying">开始测试</Button>
       </div>
-      <p class="break-all text-muted-foreground" role="status">{{ querying ? '查询中…' : answer || (valid ? '通过 Mihomo 内核查询域名解析记录' : '请填写有效域名') }}</p>
+      <p class="break-all text-xs" :class="!valid ? 'text-destructive' : 'text-muted-foreground'" role="status">
+        {{ querying ? '查询中…' : !valid ? '请填写有效域名' : answer || '通过 Mihomo 内核查询域名解析记录' }}
+      </p>
     </form>
   </Card>
 </template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { ArrowUp, ArrowDown, Activity, CloudDownload, MemoryStick, RefreshCw, Eye, EyeOff } from 'lucide-vue-next'
+import { ArrowUp, ArrowDown, Activity, ChevronDown, CloudDownload, MemoryStick, RefreshCw, Eye, EyeOff } from 'lucide-vue-next'
 import { api, type ExitIP, type SystemStatus, type Sample, type Snapshot } from '@/lib/api'
 import { formatBytes } from '@/lib/utils'
 import Switch from '@/components/ui/Switch.vue'
@@ -66,10 +66,10 @@ const revealed = ref(false)
 const loading = ref(false)
 const failure = ref('')
 const autoIP = ref(localStorage.getItem('mv_auto_ip') !== 'off')
-const seconds = ref(0)
 const checked = computed(() => exit.value ? new Date(exit.value.checkedAt).toLocaleTimeString('zh-CN') : '')
 const route = computed(() => [props.status.activeProfileId, props.status.settings.mode, props.status.exitRevision].join(':'))
 const enabled = computed(() => autoIP.value && !!props.status.activeProfileId && props.status.mihomo.running)
+const exitRefreshMs = 30000
 let nextIP = 0
 let clock: number
 
@@ -79,12 +79,12 @@ async function checkIP(auto = false) {
   loading.value = true
   failure.value = ''
   revealed.value = false
-  nextIP = Date.now() + 300000
+  nextIP = Date.now() + exitRefreshMs
   try {
     const data = await api.exitIP(auto)
     if (previous === route.value && !stopped) {
       exit.value = data
-      nextIP = Date.now() + Math.max(1000, 300000 - (data.ageMs || 0))
+      nextIP = Date.now() + Math.max(1000, exitRefreshMs - (data.ageMs || 0))
     }
   } catch (e: any) {
     failure.value = (exit.value ? '刷新失败，保留上次结果 · ' : '') + e.message
@@ -96,8 +96,7 @@ async function checkIP(auto = false) {
 }
 function tickIP() {
   if (stopped || !enabled.value || document.hidden || loading.value) return
-  seconds.value = Math.max(0, Math.ceil((nextIP - Date.now()) / 1000))
-  if (!seconds.value) void checkIP(true)
+  if (Date.now() >= nextIP) void checkIP(true)
 }
 watch(autoIP, value => localStorage.setItem('mv_auto_ip', value ? 'on' : 'off'))
 watch([route, enabled], () => {
@@ -149,9 +148,12 @@ const masked = computed(() => {
       <Card class="min-w-0 p-5 lg:col-span-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="font-semibold">实时流量</h2>
-          <select v-model.number="minutes" aria-label="统计时长" class="ml-auto rounded-lg border bg-card px-3 py-2 text-xs">
-            <option v-for="n in [1,5,10,30,60]" :key="n" :value="n">最近 {{ n === 60 ? '1 小时' : n + ' 分钟' }}</option>
-          </select>
+          <div class="relative ml-auto">
+            <select v-model.number="minutes" aria-label="统计时长" class="appearance-none rounded-lg border border-input bg-card py-[7px] pl-3 pr-8 text-xs leading-4 focus:outline-none focus:ring-2 focus:ring-ring">
+              <option v-for="n in [1,5,10,30,60]" :key="n" :value="n">最近 {{ n === 60 ? '1 小时' : n + ' 分钟' }}</option>
+            </select>
+            <ChevronDown class="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          </div>
         </div>
         <Trend :samples="samples" :now="now" :minutes="minutes" />
         <div class="flex flex-wrap justify-between gap-2 text-base font-bold tracking-tight tabular-nums text-foreground">
@@ -172,18 +174,15 @@ const masked = computed(() => {
     <div class="grid gap-4 lg:grid-cols-2">
       <Card class="min-w-0 space-y-4 p-5">
         <h2 class="font-semibold">当前配置</h2>
-        <p class="break-all text-sm">{{ status.activeProfile || '暂无启用的配置' }}
-          <span v-if="profile" class="ml-2 text-muted-foreground">{{ profile.nodeCount }} 个节点</span>
-        </p>
-        <p v-if="!profile" class="text-xs text-muted-foreground">启用配置后将在这里显示节点数量和订阅用量。</p>
+        <p v-if="!profile" class="text-sm text-muted-foreground">暂无启用的配置</p>
+        <p v-else-if="!usage.length" class="break-all text-base font-semibold text-foreground">{{ status.activeProfile }}</p>
         <div v-else class="max-h-44 space-y-4 overflow-y-auto">
-          <div v-for="u in usage" :key="u.name" class="space-y-2 text-xs">
+          <div v-for="u in usage" :key="u.name" class="space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="break-all">{{ u.name }}</span>
-              <span class="text-muted-foreground">
-                已用 {{ formatBytes((u.upload || 0) + (u.download || 0)) }}
-                <template v-if="u.total"> / {{ formatBytes(u.total) }}</template>
-                <template v-if="u.expire"> · {{ new Date(u.expire * 1000).toLocaleDateString('zh-CN') }} 到期</template>
+              <span class="break-all text-base font-semibold text-foreground">{{ u.name }}</span>
+              <span class="text-base font-semibold tabular-nums text-foreground">
+                <template v-if="u.total">剩余 {{ formatBytes(Math.max(0, u.total - (u.upload || 0) - (u.download || 0))) }}</template>
+                <template v-else>已用 {{ formatBytes((u.upload || 0) + (u.download || 0)) }}</template>
               </span>
             </div>
             <div v-if="u.total" class="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -212,16 +211,16 @@ const masked = computed(() => {
           <span>{{ exit.timezone }}</span><span class="text-muted-foreground">查询于 {{ checked }}</span>
         </div>
         <p v-if="failure" class="text-xs text-amber-600 dark:text-amber-400" role="status">{{ failure }}</p>
-        <p class="text-xs leading-5 text-muted-foreground">
-          {{ loading ? '正在查询…' : enabled ? seconds + ' 秒后刷新' : autoIP ? '启用配置并启动内核后自动刷新' : '自动刷新已关闭' }} · 通过 Mihomo 访问 ipwho.is
-        </p>
       </div>
       <div class="grid grid-cols-2 gap-4 border-t pt-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
         <div v-for="(v,k) in { 内核运行时间: uptime, 混合端口: status.settings.mixedPort, 面板版本: status.appVersion, 运行架构: status.arch?.toUpperCase() }" :key="k">
-          <p class="mb-1 text-xs text-muted-foreground">{{ k }}</p>{{ v }}
-          <a v-if="k === '面板版本' && status.panelUpdate" class="update-tag ml-2"
-            :href="'https://github.com/fluxorb/clash-one/releases/tag/' + encodeURIComponent(status.panelUpdate)"
-            target="_blank" rel="noopener noreferrer" title="查看面板发布说明">更新 {{ status.panelUpdate }} ↗</a>
+          <p class="mb-1 text-xs text-muted-foreground">{{ k }}</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-lg font-bold tracking-tight tabular-nums text-foreground">{{ v }}</span>
+            <a v-if="k === '面板版本' && status.panelUpdate" class="update-tag"
+              :href="'https://github.com/fluxorb/clash-one/releases/tag/' + encodeURIComponent(status.panelUpdate)"
+              target="_blank" rel="noopener noreferrer" title="查看面板发布说明">更新 {{ status.panelUpdate }} ↗</a>
+          </div>
         </div>
       </div>
     </Card>

@@ -51,13 +51,13 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, 409, map[string]string{"error": "暂无启用的配置"})
 				return
 			}
-			if cache.cachedRevision == revision && cache.data != nil && time.Since(cache.fetched) < 5*time.Minute {
+			if cache.cachedRevision == revision && cache.data != nil && time.Since(cache.fetched) < 30*time.Second {
 				cache.data["ageMs"] = time.Since(cache.fetched).Milliseconds()
 				writeJSON(w, 200, cache.data)
 				return
 			}
 		}
-		target = "https://ipwho.is/?lang=zh-CN"
+		target = "ip"
 	}
 	if target == "" {
 		writeJSON(w, 400, map[string]string{"error": "不支持的测试网站"})
@@ -72,41 +72,29 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	c := s.updateClient(false)
 	defer c.CloseIdleConnections()
-	c.Timeout = 10 * time.Second
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	req, _ := http.NewRequestWithContext(r.Context(), "GET", target, nil)
-	start := time.Now()
-	resp, err := c.Do(req)
-	if err != nil {
-		msg := "连接失败"
-		if e, ok := err.(net.Error); ok && e.Timeout() {
-			msg = "超时"
-		}
-		writeJSON(w, 502, map[string]string{"error": msg})
-		return
-	}
-	defer resp.Body.Close()
 	w.Header().Set("Cache-Control", "no-store")
 	if name != "ip" {
+		c.Timeout = 10 * time.Second
+		req, _ := http.NewRequestWithContext(r.Context(), "GET", target, nil)
+		start := time.Now()
+		resp, err := c.Do(req)
+		if err != nil {
+			msg := "连接失败"
+			if e, ok := err.(net.Error); ok && e.Timeout() {
+				msg = "超时"
+			}
+			writeJSON(w, 502, map[string]string{"error": msg})
+			return
+		}
+		defer resp.Body.Close()
 		writeJSON(w, 200, map[string]any{"ms": time.Since(start).Milliseconds(), "status": resp.StatusCode})
 		return
 	}
-	var ip struct {
-		Success                   bool
-		IP, Country, City, Region string
-		Connection                struct {
-			ASN      int
-			ISP, Org string
-		}
-		Timezone struct{ ID string }
-	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&ip) != nil || !ip.Success || net.ParseIP(ip.IP) == nil {
-		writeJSON(w, 502, map[string]string{"error": "出口查询暂不可用"})
+	info, errMsg := fetchExitIP(r.Context(), c)
+	if info == nil {
+		writeJSON(w, 502, map[string]string{"error": errMsg})
 		return
-	}
-	isp := ip.Connection.ISP
-	if isp == "" {
-		isp = ip.Connection.Org
 	}
 	if revision != cache.revision.Load() {
 		writeJSON(w, 409, map[string]string{"error": "代理已变化，请刷新"})
@@ -114,8 +102,123 @@ func (s *Server) handleProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	cache.cachedRevision = revision
 	cache.fetched = time.Now()
-	cache.data = map[string]any{"checkedAt": cache.fetched.UnixMilli(), "ip": ip.IP, "country": ip.Country, "city": ip.City, "region": ip.Region, "asn": ip.Connection.ASN, "isp": isp, "timezone": ip.Timezone.ID}
+	info["checkedAt"] = cache.fetched.UnixMilli()
+	cache.data = info
 	writeJSON(w, 200, cache.data)
+}
+
+func parseASOrg(org string) (int, string) {
+	org = strings.TrimSpace(org)
+	if !strings.HasPrefix(strings.ToUpper(org), "AS") {
+		return 0, org
+	}
+	rest := org[2:]
+	space := strings.IndexByte(rest, ' ')
+	if space < 0 {
+		asn, err := strconv.Atoi(rest)
+		if err != nil {
+			return 0, org
+		}
+		return asn, ""
+	}
+	asn, err := strconv.Atoi(rest[:space])
+	if err != nil {
+		return 0, org
+	}
+	return asn, strings.TrimSpace(rest[space+1:])
+}
+
+func fetchExitIP(parent context.Context, c *http.Client) (map[string]any, string) {
+	c.Timeout = 6 * time.Second
+	providers := []struct {
+		url   string
+		parse func(io.Reader) map[string]any
+	}{
+		{
+			url: "https://ipwho.is/?lang=zh-CN",
+			parse: func(r io.Reader) map[string]any {
+				var ip struct {
+					Success                   bool
+					IP, Country, City, Region string
+					Connection                struct {
+						ASN      int
+						ISP, Org string
+					}
+					Timezone struct{ ID string }
+				}
+				if json.NewDecoder(io.LimitReader(r, 64<<10)).Decode(&ip) != nil || !ip.Success || net.ParseIP(ip.IP) == nil {
+					return nil
+				}
+				isp := ip.Connection.ISP
+				if isp == "" {
+					isp = ip.Connection.Org
+				}
+				return map[string]any{"ip": ip.IP, "country": ip.Country, "city": ip.City, "region": ip.Region, "asn": ip.Connection.ASN, "isp": isp, "timezone": ip.Timezone.ID}
+			},
+		},
+		{
+			url: "https://api.ip.sb/geoip",
+			parse: func(r io.Reader) map[string]any {
+				var ip struct {
+					IP, Country, Region, City, ISP, Organization, Timezone string
+					ASN                                                    int
+				}
+				if json.NewDecoder(io.LimitReader(r, 64<<10)).Decode(&ip) != nil || net.ParseIP(ip.IP) == nil {
+					return nil
+				}
+				isp := ip.ISP
+				if isp == "" {
+					isp = ip.Organization
+				}
+				return map[string]any{"ip": ip.IP, "country": ip.Country, "city": ip.City, "region": ip.Region, "asn": ip.ASN, "isp": isp, "timezone": ip.Timezone}
+			},
+		},
+		{
+			url: "https://ipinfo.io/json",
+			parse: func(r io.Reader) map[string]any {
+				var ip struct {
+					IP, Country, Region, City, Org, Timezone string
+				}
+				if json.NewDecoder(io.LimitReader(r, 64<<10)).Decode(&ip) != nil || net.ParseIP(ip.IP) == nil {
+					return nil
+				}
+				asn, isp := parseASOrg(ip.Org)
+				return map[string]any{"ip": ip.IP, "country": ip.Country, "city": ip.City, "region": ip.Region, "asn": asn, "isp": isp, "timezone": ip.Timezone}
+			},
+		},
+	}
+
+	lastErr := "出口查询暂不可用"
+	for _, p := range providers {
+		if parent.Err() != nil {
+			break
+		}
+		req, err := http.NewRequestWithContext(parent, "GET", p.url, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", "clash-one")
+		resp, err := c.Do(req)
+		if err != nil {
+			if e, ok := err.(net.Error); ok && e.Timeout() {
+				lastErr = "超时"
+			} else {
+				lastErr = "连接失败"
+			}
+			continue
+		}
+		var info map[string]any
+		if resp.StatusCode == 200 {
+			info = p.parse(resp.Body)
+		}
+		resp.Body.Close()
+		if info != nil {
+			return info, ""
+		}
+		lastErr = "出口查询暂不可用"
+	}
+	return nil, lastErr
 }
 
 type releases struct {

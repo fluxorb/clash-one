@@ -31,4 +31,10 @@ func TestHistoryWindow(t *testing.T) {
 	if !newer("v1.19.10", "v1.19.9") || newer("v1.19.9", "v1.19.10") || newer("v1.0.0-alpha", "v0.9.0") {
 		t.Fatal("version order")
 	}
+	if asn, isp := parseASOrg("AS13335 Cloudflare, Inc."); asn != 13335 || isp != "Cloudflare, Inc." {
+		t.Fatal("parseASOrg:", asn, isp)
+	}
+	if asn, isp := parseASOrg("Unknown ISP"); asn != 0 || isp != "Unknown ISP" {
+		t.Fatal("parseASOrg fallback:", asn, isp)
+	}
 }

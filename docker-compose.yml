@@ -12,9 +12,6 @@ services:
       - core-key:/var/lib/clash-one
     environment:
       - TZ=Asia/Shanghai
-      # 可选，仅首次初始化使用。留空时从容器日志获取一次性初始化码
-      - WEB_USERNAME=${WEB_USERNAME:-admin}
-      - WEB_PASSWORD=${WEB_PASSWORD:-}
     # 如需开启 TUN 透明代理模式，取消下方注释：
     # cap_add:
     #   - NET_ADMIN

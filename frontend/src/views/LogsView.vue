@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { Pause, Play, Trash2 } from 'lucide-vue-next'
+import { ChevronDown, Pause, Play, Trash2 } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -54,15 +54,18 @@ onUnmounted(() => ws?.close())
         <p class="text-sm text-muted-foreground mt-0.5">实时查看 mihomo 路由命中、DNS 解析与异常信息</p>
       </div>
       <div class="flex items-center gap-2">
-        <select
-          v-model="level"
-          class="h-8 rounded-lg border border-input bg-background px-2.5 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-        >
-          <option value="debug">Debug</option>
-          <option value="info">Info</option>
-          <option value="warning">Warning</option>
-          <option value="error">Error</option>
-        </select>
+        <div class="relative">
+          <select
+            v-model="level"
+            class="appearance-none rounded-lg border border-input bg-background py-[7px] pl-2.5 pr-7 text-xs leading-4 focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            <option value="debug">Debug</option>
+            <option value="info">Info</option>
+            <option value="warning">Warning</option>
+            <option value="error">Error</option>
+          </select>
+          <ChevronDown class="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+        </div>
         <Button variant="outline" size="sm" @click="paused = !paused">
           <Play v-if="paused" class="h-3.5 w-3.5" />
           <Pause v-else class="h-3.5 w-3.5" />

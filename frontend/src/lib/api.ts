@@ -155,10 +155,10 @@ export async function readUpdates(response: Response, report: (p: Progress) => v
 
 export const api = {
   // Auth
-  authStatus: () => request<{ authRequired: boolean; authenticated: boolean; setup: boolean; username?: string; days?: number }>('/api/auth/status'),
-  authenticate: (setup: boolean, payload: { username: string; password: string; code: string; remember: boolean }) =>
+  authStatus: () => request<{ authRequired: boolean; authenticated: boolean; setup: boolean; username?: string }>('/api/auth/status'),
+  authenticate: (setup: boolean, payload: { username: string; password: string; remember: boolean }) =>
     request<{ ok: boolean }>(setup ? '/api/auth/setup' : '/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
-  account: (payload: { current: string; username: string; password: string; days: number }) =>
+  account: (payload: { current: string; username: string; password: string }) =>
     request<{ ok: boolean }>('/api/auth/account', { method: 'POST', body: JSON.stringify(payload) }),
   revoke: (current: string) => request<{ ok: boolean }>('/api/auth/revoke', { method: 'POST', body: JSON.stringify({ current }) }),
   logout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
