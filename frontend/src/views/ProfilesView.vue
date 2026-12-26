@@ -579,7 +579,7 @@ onBeforeUnmount(() => {
     </Card>
 
     <!-- Profiles Grid -->
-    <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+    <div v-else class="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,340px))]">
       <Card
         v-for="p in profiles"
         :key="p.id"
@@ -587,33 +587,23 @@ onBeforeUnmount(() => {
         @contextmenu.prevent="openContextMenu($event, p)"
         :class="
           cn(
-          'group relative min-w-0 p-5 transition-all cursor-pointer hover:shadow-md select-none',
+            'group relative flex min-w-0 flex-col p-4 transition-all cursor-pointer hover:shadow-md select-none',
             p.id === activeId
               ? 'border-primary ring-2 ring-primary/20 bg-primary/[0.02]'
               : 'hover:border-primary/40'
           )
         "
       >
-        <!-- Top row -->
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2">
-              <h3 class="font-semibold text-base truncate">{{ p.name }}</h3>
-              <Badge v-if="p.id === activeId" variant="default">使用中</Badge>
-              <Loader2 v-if="activatingId === p.id" class="h-3.5 w-3.5 animate-spin text-primary" />
-            </div>
-            <p v-if="p.description" class="text-xs text-muted-foreground mt-1 truncate">
-              {{ p.description }}
-            </p>
-            <div class="flex flex-wrap items-center gap-1.5 mt-2">
-              <Badge variant="secondary">{{ p.type === 'local' ? '节点' : '订阅' }}</Badge>
-              <Badge variant="outline">{{ p.nodeCount }} 个节点</Badge>
-              <Badge variant="outline">{{ templateBadgeLabel(p) }}</Badge>
-            </div>
+        <!-- Top row: title + actions -->
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex min-w-0 items-center gap-2">
+            <h3 class="truncate text-base font-semibold">{{ p.name }}</h3>
+            <Badge v-if="p.id === activeId" variant="default" class="shrink-0">使用中</Badge>
+            <Loader2 v-if="activatingId === p.id" class="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
           </div>
 
           <!-- Action buttons -->
-          <div class="flex items-center gap-1 shrink-0" @click.stop>
+          <div class="flex items-center gap-0.5 shrink-0" @click.stop>
             <Button
               v-if="canRefresh(p)"
               variant="ghost"
@@ -642,9 +632,20 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <p v-if="p.description" class="mt-1 truncate text-xs text-muted-foreground">
+          {{ p.description }}
+        </p>
+
+        <!-- Full-width badges row -->
+        <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+          <Badge variant="secondary">{{ p.type === 'local' ? '节点' : '订阅' }}</Badge>
+          <Badge variant="outline">{{ p.nodeCount }} 个节点</Badge>
+          <Badge variant="outline">{{ templateBadgeLabel(p) }}</Badge>
+        </div>
+
         <!-- Traffic info if available -->
         <div v-if="p.userInfo && p.userInfo.total > 0" class="mt-4 space-y-1.5">
-          <div class="flex items-center justify-between text-xs text-muted-foreground">
+          <div class="flex items-center justify-between text-xs tabular-nums text-muted-foreground">
             <span>
               已用 {{ formatBytes((p.userInfo.upload || 0) + (p.userInfo.download || 0)) }} /
               {{ formatBytes(p.userInfo.total) }}
@@ -679,8 +680,9 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- Real-time Update Status Feedback -->
-        <div class="mt-4 pt-3 border-t border-border space-y-1.5 text-xs">
+        <!-- Real-time Update Status Feedback (pinned to bottom) -->
+        <div class="mt-auto pt-4">
+          <div class="border-t border-border pt-3 space-y-1.5 text-xs">
           <div class="flex items-center justify-between">
             <span v-if="updatingMap[p.id]" class="inline-flex items-center gap-1.5 text-primary font-medium">
               <Loader2 class="h-3.5 w-3.5 animate-spin" /> 正在拉取并解析...
@@ -707,6 +709,7 @@ onBeforeUnmount(() => {
             class="rounded-md bg-destructive/10 border border-destructive/20 px-2.5 py-1.5 text-destructive break-all"
           >
             {{ p.lastError }}
+          </div>
           </div>
         </div>
       </Card>

@@ -53,8 +53,8 @@ async function query() {
   <Card class="min-w-0 space-y-4 p-5">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <div class="flex gap-4 font-semibold">
-        <button :class="dns ? 'text-muted-foreground' : 'text-primary'" @click="dns = false">网站测试</button>
-        <button :class="!dns ? 'text-muted-foreground' : 'text-primary'" @click="dns = true">DNS 测试</button>
+        <button type="button" class="cursor-pointer transition-colors hover:text-primary" :class="dns ? 'text-muted-foreground' : 'text-primary'" @click="dns = false">网站测试</button>
+        <button type="button" class="cursor-pointer transition-colors hover:text-primary" :class="!dns ? 'text-muted-foreground' : 'text-primary'" @click="dns = true">DNS 测试</button>
       </div>
       <Button v-if="!dns" variant="outline" size="sm" :disabled="!!pending.size" @click="sites.forEach(site => probe(site.name))"><Activity class="size-4" />全部测试</Button>
     </div>

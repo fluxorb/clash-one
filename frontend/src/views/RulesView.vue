@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { toast } from '@/lib/toast'
-import { RefreshCw, Search } from 'lucide-vue-next'
+import { RefreshCw, Search, X } from 'lucide-vue-next'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
@@ -49,13 +49,17 @@ onMounted(loadRules)
       </div>
       <div class="flex items-center gap-2">
         <div class="relative">
-          <Search class="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+          <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             v-model="search"
             type="text"
             placeholder="搜索规则 / 策略..."
-            class="h-8 w-56 rounded-lg border border-input bg-background pl-8 pr-3 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+            class="h-8 w-56 rounded-lg border border-input bg-background pl-8 pr-7 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
           />
+          <button v-if="search" type="button" aria-label="清空搜索" @click="search = ''"
+            class="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer">
+            <X class="h-3.5 w-3.5" />
+          </button>
         </div>
         <Button variant="outline" size="sm" :disabled="loading" @click="loadRules">
           <RefreshCw :class="cn('h-3.5 w-3.5', loading && 'animate-spin')" />

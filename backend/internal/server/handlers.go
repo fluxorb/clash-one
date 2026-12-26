@@ -18,7 +18,7 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.5.0"
+const AppVersion = "v1.5.1"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())
@@ -30,7 +30,13 @@ func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	for _, p := range profiles {
 		if p.ID == activeID {
 			activeName = p.Name
-			summary = map[string]any{"nodeCount": p.NodeCount, "userInfo": p.UserInfo, "sourceUsage": p.SourceUsage}
+			summary = map[string]any{
+				"nodeCount":   p.NodeCount,
+				"userInfo":    p.UserInfo,
+				"sourceUsage": p.SourceUsage,
+				"lastUpdated": p.LastUpdated,
+				"createdAt":   p.CreatedAt,
+			}
 			break
 		}
 	}

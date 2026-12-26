@@ -69,15 +69,19 @@ onUnmounted(() => ws?.close())
       </div>
       <div class="flex items-center gap-2">
         <div class="relative">
-          <Search class="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+          <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             v-model="search"
             type="text"
             placeholder="过滤域名 / 链路 / 规则..."
-            class="h-8 w-56 rounded-lg border border-input bg-background pl-8 pr-3 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
+            class="h-8 w-56 rounded-lg border border-input bg-background pl-8 pr-7 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
           />
+          <button v-if="search" type="button" aria-label="清空搜索" @click="search = ''"
+            class="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer">
+            <X class="h-3.5 w-3.5" />
+          </button>
         </div>
-        <Button variant="destructive" size="sm" @click="closeAll">
+        <Button variant="destructive" size="sm" :disabled="connections.length === 0" @click="closeAll">
           <Trash2 class="h-3.5 w-3.5" />
           断开全部
         </Button>
@@ -114,7 +118,7 @@ onUnmounted(() => ws?.close())
               <td class="px-4 py-2.5 max-w-[200px] truncate">
                 {{ (c.chains || []).slice().reverse().join(' → ') }}
               </td>
-              <td class="px-4 py-2.5 text-right font-mono whitespace-nowrap">
+              <td class="px-4 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                 {{ formatBytes(c.download) }} / {{ formatBytes(c.upload) }}
               </td>
               <td class="px-3 py-2.5 text-right">

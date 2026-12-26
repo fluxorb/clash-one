@@ -70,7 +70,7 @@ export interface SystemStatus {
   coreVersions?: string[] | null
   coreUpdate?: string
   panelUpdate?: string
-  summary?: Pick<Profile, 'nodeCount' | 'sourceUsage' | 'userInfo'>
+  summary?: Pick<Profile, 'nodeCount' | 'sourceUsage' | 'userInfo' | 'lastUpdated' | 'createdAt'>
   arch: string
   appVersion?: string
   mihomo: {

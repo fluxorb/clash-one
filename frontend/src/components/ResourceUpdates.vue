@@ -26,6 +26,8 @@ const rows = computed(() => visibleVersions(versions.value, props.current))
 const chosen = ref('')
 const failure = ref('')
 const result = ref('')
+const geoDaysError = ref('')
+const geoTimeError = ref('')
 const progress = ref<Progress>()
 const percent = computed(() => {
   const p = progress.value
@@ -55,6 +57,18 @@ async function open() {
 }
 
 async function save() {
+  geoDaysError.value = ''
+  geoTimeError.value = ''
+  if (prefs.autoGeo) {
+    const d = Number(prefs.geoDays)
+    if (!Number.isInteger(d) || d < 1 || d > 30) {
+      geoDaysError.value = '周期需为 1 至 30 天'
+    }
+    if (!prefs.geoTime) {
+      geoTimeError.value = '请选择更新时间'
+    }
+    if (geoDaysError.value || geoTimeError.value) return
+  }
   busy.value = true
   failure.value = result.value = ''
   try {
@@ -138,7 +152,7 @@ async function execute() {
     <p v-else-if="!info && busy">正在读取内核信息…</p>
     <div v-if="info" class="divide-y divide-border rounded-xl border border-border">
       <section v-for="(item, i) in sections" :key="item.title">
-        <button class="flex w-full items-center gap-2 p-4 text-sm font-medium" :disabled="busy" :aria-expanded="section === i"
+        <button type="button" class="flex w-full cursor-pointer items-center gap-2 p-4 text-sm font-medium transition-colors hover:bg-muted/40" :disabled="busy" :aria-expanded="section === i"
           @click="section = section === i ? -1 : i">
           <component :is="item.icon" class="size-4 text-primary" />{{ item.title }}
           <ChevronDown class="ml-auto size-4 transition-transform" :class="{ 'rotate-180': section === i }" />
@@ -181,16 +195,28 @@ async function execute() {
         </div>
 
           </template>
-          <form v-else class="space-y-4" @submit.prevent="save">
-            <div class="flex justify-between">使用内核代理下载更新
+          <form v-else class="space-y-4" novalidate @submit.prevent="save">
+            <div class="flex items-center justify-between gap-3">使用内核代理下载更新
               <Switch aria-label="使用内核代理下载更新" :model-value="!prefs.directUpdates" :disabled="busy" @update:model-value="prefs.directUpdates = !$event" />
             </div>
-            <div class="flex justify-between">自动更新 Geo 数据库
+            <div class="flex items-center justify-between gap-3">自动更新 Geo 数据库
               <Switch v-model="prefs.autoGeo" aria-label="自动更新数据库" :disabled="busy" />
             </div>
-            <div v-if="prefs.autoGeo" class="flex flex-wrap items-center gap-3">
-              <label>每 <input v-model.number="prefs.geoDays" type="number" min="1" max="30" required class="w-16 rounded border border-border bg-background p-2" /> 天</label>
-              <label>容器时间 <input v-model="prefs.geoTime" type="time" required class="rounded border border-border bg-background p-2" /></label>
+            <div v-if="prefs.autoGeo" class="space-y-2">
+              <div class="flex flex-wrap items-center gap-3">
+                <label class="flex items-center gap-1.5">每
+                  <input v-model.number="prefs.geoDays" type="number" min="1" max="30"
+                    :class="['h-8 w-16 rounded-lg border bg-background px-2 text-center text-sm focus:outline-none focus:ring-2', geoDaysError ? 'border-destructive ring-2 ring-destructive/20' : 'border-input focus:ring-ring']"
+                    @input="geoDaysError = ''" />
+                  天
+                </label>
+                <label class="flex items-center gap-1.5">容器时间
+                  <input v-model="prefs.geoTime" type="time"
+                    :class="['h-8 rounded-lg border bg-background px-2 text-sm focus:outline-none focus:ring-2', geoTimeError ? 'border-destructive ring-2 ring-destructive/20' : 'border-input focus:ring-ring']"
+                    @input="geoTimeError = ''" />
+                </label>
+              </div>
+              <p v-if="geoDaysError || geoTimeError" class="text-xs text-destructive">{{ [geoDaysError, geoTimeError].filter(Boolean).join('；') }}</p>
             </div>
             <p class="text-xs text-muted-foreground">代理选项立即用于手动下载。保存后将记住设置，数据库更新生效时会重启内核。</p>
             <Button size="sm" :disabled="busy" type="submit">保存更新设置</Button>

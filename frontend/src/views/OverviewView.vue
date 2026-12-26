@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { ArrowUp, ArrowDown, Activity, ChevronDown, CloudDownload, MemoryStick, RefreshCw, Eye, EyeOff } from 'lucide-vue-next'
+import { ArrowUp, ArrowDown, Activity, ChevronDown, CloudDownload, Gauge, History, MemoryStick, RefreshCw, Eye, EyeOff } from 'lucide-vue-next'
 import { api, type ExitIP, type SystemStatus, type Sample, type Snapshot } from '@/lib/api'
 import { formatBytes } from '@/lib/utils'
 import Switch from '@/components/ui/Switch.vue'
@@ -17,6 +17,14 @@ const usage = computed(() => {
   const p = profile.value
   if (p?.sourceUsage?.length) return p.sourceUsage
   return p?.userInfo ? [{ ...p.userInfo, name: props.status.activeProfile }] : []
+})
+const updatedAt = computed(() => {
+  const raw = profile.value?.lastUpdated || profile.value?.createdAt
+  if (!raw) return '—'
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return '—'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 })
 const minutes = ref(5)
 const samples = shallowRef<Sample[]>([])
@@ -172,22 +180,60 @@ const masked = computed(() => {
     </div>
 
     <div class="grid gap-4 lg:grid-cols-2">
-      <Card class="min-w-0 space-y-4 p-5">
-        <h2 class="font-semibold">当前配置</h2>
-        <p v-if="!profile" class="text-sm text-muted-foreground">暂无启用的配置</p>
-        <p v-else-if="!usage.length" class="break-all text-base font-semibold text-foreground">{{ status.activeProfile }}</p>
-        <div v-else class="max-h-44 space-y-4 overflow-y-auto">
-          <div v-for="u in usage" :key="u.name" class="space-y-2">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="break-all text-base font-semibold text-foreground">{{ u.name }}</span>
-              <span class="text-base font-semibold tabular-nums text-foreground">
-                <template v-if="u.total">剩余 {{ formatBytes(Math.max(0, u.total - (u.upload || 0) - (u.download || 0))) }}</template>
-                <template v-else>已用 {{ formatBytes((u.upload || 0) + (u.download || 0)) }}</template>
+      <Card class="flex min-w-0 flex-col gap-4 p-5">
+        <div class="flex min-h-8 items-center justify-between gap-2">
+          <h2 class="font-semibold">当前配置</h2>
+        </div>
+        <div v-if="!profile" class="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 p-4 text-sm text-muted-foreground">
+          暂无启用的配置
+        </div>
+        <div v-else-if="!usage.length" class="flex flex-1 flex-col justify-between gap-3 rounded-lg border border-border bg-muted/40 p-4">
+          <p class="break-all text-base font-semibold text-foreground">{{ status.activeProfile }}</p>
+          <div class="flex items-center gap-2 text-sm font-medium tabular-nums text-foreground">
+            <History class="size-4 shrink-0 text-muted-foreground" />
+            <span>更新时间：{{ updatedAt }}</span>
+          </div>
+        </div>
+        <div v-else-if="usage.length === 1" class="flex flex-1 flex-col justify-between gap-4 rounded-lg border border-border bg-muted/40 p-4">
+          <div class="space-y-3">
+            <div class="break-all text-base font-semibold text-foreground">{{ usage[0].name }}</div>
+            <div v-if="usage[0].total" class="h-2 overflow-hidden rounded-full bg-background/80 dark:bg-background/50">
+              <div class="h-full rounded-full bg-primary transition-all" :style="{ width: Math.min(100, ((usage[0].upload || 0) + (usage[0].download || 0)) * 100 / usage[0].total) + '%' }" />
+            </div>
+          </div>
+          <div class="space-y-2.5 pt-1 text-sm font-medium tabular-nums text-foreground">
+            <div class="flex items-center gap-2">
+              <Gauge class="size-4 shrink-0 text-muted-foreground" />
+              <span>
+                已使用 / 总量：{{ formatBytes((usage[0].upload || 0) + (usage[0].download || 0)) }}
+                <template v-if="usage[0].total"> / {{ formatBytes(usage[0].total) }}</template>
               </span>
             </div>
-            <div v-if="u.total" class="h-1.5 overflow-hidden rounded-full bg-muted">
-              <div class="h-full bg-primary" :style="{ width: Math.min(100, ((u.upload || 0) + (u.download || 0)) * 100 / u.total) + '%' }" />
+            <div class="flex items-center gap-2">
+              <History class="size-4 shrink-0 text-muted-foreground" />
+              <span>更新时间：{{ updatedAt }}</span>
             </div>
+          </div>
+        </div>
+        <div v-else class="flex flex-1 flex-col justify-between gap-3 rounded-lg border border-border bg-muted/40 p-4">
+          <div class="max-h-44 space-y-4 overflow-y-auto">
+            <div v-for="u in usage" :key="u.name" class="space-y-2.5">
+              <div class="break-all text-base font-semibold text-foreground">{{ u.name }}</div>
+              <div v-if="u.total" class="h-2 overflow-hidden rounded-full bg-background/80 dark:bg-background/50">
+                <div class="h-full rounded-full bg-primary transition-all" :style="{ width: Math.min(100, ((u.upload || 0) + (u.download || 0)) * 100 / u.total) + '%' }" />
+              </div>
+              <div class="flex items-center gap-2 pt-1 text-sm font-medium tabular-nums text-foreground">
+                <Gauge class="size-4 shrink-0 text-muted-foreground" />
+                <span>
+                  已使用 / 总量：{{ formatBytes((u.upload || 0) + (u.download || 0)) }}
+                  <template v-if="u.total"> / {{ formatBytes(u.total) }}</template>
+                </span>
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 text-sm font-medium tabular-nums text-foreground">
+            <History class="size-4 shrink-0 text-muted-foreground" />
+            <span>更新时间：{{ updatedAt }}</span>
           </div>
         </div>
       </Card>
@@ -204,11 +250,11 @@ const masked = computed(() => {
             </Button>
           </div>
         </div>
-        <div v-if="exit" class="grid grid-cols-2 gap-3 text-xs">
-          <button class="flex min-w-0 items-center gap-2 break-all text-left" aria-label="显示或隐藏 IP 地址" @click="revealed = !revealed">{{ masked }}<component :is="revealed ? EyeOff : Eye" class="size-4 shrink-0" /></button>
-          <span>{{ [exit.country,exit.city || exit.region].filter(Boolean).join(' · ') }}</span>
-          <span class="break-words">{{ exit.isp || '未知运营商' }}</span><span>AS{{ exit.asn || '—' }}</span>
-          <span>{{ exit.timezone }}</span><span class="text-muted-foreground">查询于 {{ checked }}</span>
+        <div v-if="exit" class="grid grid-cols-2 gap-3 text-sm">
+          <button type="button" class="flex min-w-0 cursor-pointer items-center gap-2 break-all text-left font-medium tabular-nums transition-colors hover:text-primary" aria-label="显示或隐藏 IP 地址" @click="revealed = !revealed">{{ masked }}<component :is="revealed ? EyeOff : Eye" class="size-4 shrink-0 text-muted-foreground" /></button>
+          <span class="font-medium">{{ [exit.country,exit.city || exit.region].filter(Boolean).join(' · ') }}</span>
+          <span class="break-words text-muted-foreground">{{ exit.isp || '未知运营商' }}</span><span class="tabular-nums text-muted-foreground">AS{{ exit.asn || '—' }}</span>
+          <span class="text-xs text-muted-foreground">{{ exit.timezone }}</span><span class="text-xs tabular-nums text-muted-foreground">查询于 {{ checked }}</span>
         </div>
         <p v-if="failure" class="text-xs text-amber-600 dark:text-amber-400" role="status">{{ failure }}</p>
       </div>
