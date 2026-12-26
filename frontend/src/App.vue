@@ -48,11 +48,13 @@ function toggleDark() {
   applyTheme(!dark.value)
 }
 
-async function loadStatus() {
+async function loadStatus(initial = false) {
   try {
     const next = await api.systemStatus()
-    if (authenticated.value) status.value = next
-
+    if (authenticated.value || initial) {
+      status.value = next
+      if (initial) activeTab.value = next.profileCount > 0 ? 'overview' : 'profiles'
+    }
   } catch {}
 }
 
@@ -61,9 +63,9 @@ async function initAuth() {
   try {
     const res = await api.authStatus()
     setup.value = res.setup
+    if (res.authenticated) await loadStatus(true)
     authenticated.value = res.authenticated
     ready.value = true
-    if (authenticated.value) await loadStatus()
   } catch { error.value = '无法连接管理面板，请重试' }
 }
 
@@ -96,11 +98,11 @@ async function handleLogin() {
   loggingIn.value = true
   try {
     await api.authenticate(setup.value, { username: username.value, password: password.value, remember: remember.value })
+    await loadStatus(true)
     authenticated.value = true
     toast.success(setup.value ? '管理员已创建' : '登录成功')
     setup.value = false
     password.value = confirmation.value = ''
-    await loadStatus()
   } catch (e: any) {
     error.value = e.message
   } finally { loggingIn.value = false }

@@ -50,18 +50,18 @@ async function query() {
 }
 </script>
 <template>
-  <Card class="min-w-0 space-y-4 p-5">
-    <div class="flex flex-wrap items-center justify-between gap-2">
+  <Card class="flex min-w-0 flex-col gap-4 p-5">
+    <div class="flex min-h-8 flex-wrap items-center justify-between gap-2">
       <div class="flex gap-4 font-semibold">
         <button type="button" class="cursor-pointer transition-colors hover:text-primary" :class="dns ? 'text-muted-foreground' : 'text-primary'" @click="dns = false">网站测试</button>
         <button type="button" class="cursor-pointer transition-colors hover:text-primary" :class="!dns ? 'text-muted-foreground' : 'text-primary'" @click="dns = true">DNS 测试</button>
       </div>
       <Button v-if="!dns" variant="outline" size="sm" :disabled="!!pending.size" @click="sites.forEach(site => probe(site.name))"><Activity class="size-4" />全部测试</Button>
     </div>
-    <div v-if="!dns" class="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+    <div v-if="!dns" class="grid flex-1 auto-rows-fr gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
       <button v-for="{ name, icon } in sites" :key="name" :disabled="pending.has(name)"
         :aria-label="'测试 ' + name" :aria-busy="pending.has(name)"
-        class="flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/50 px-2.5 py-3 text-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait"
+        class="flex h-full min-h-12 cursor-pointer items-center gap-2 rounded-lg border border-border bg-muted/40 px-2.5 py-3 text-xs transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait"
         @click="probe(name)">
         <img :src="'/sites/' + icon" alt="" width="24" height="24" class="size-6 shrink-0 rounded-md object-contain"
           :class="{ 'bg-white p-0.5': name === 'GitHub' || name === 'ChatGPT' }" />
@@ -76,7 +76,7 @@ async function query() {
         </span>
       </button>
     </div>
-    <form v-else class="space-y-4 text-sm" novalidate @submit.prevent="query">
+    <form v-else class="flex flex-1 flex-col justify-between gap-4 rounded-lg border border-border bg-muted/40 p-4 text-sm" novalidate @submit.prevent="query">
       <div class="flex flex-wrap gap-2">
         <input v-model.trim="domain" :disabled="querying" aria-label="查询域名" placeholder="输入域名"
           :aria-invalid="!valid"

@@ -567,13 +567,13 @@ onBeforeUnmount(() => {
       </div>
       <h3 class="text-base font-semibold">暂无配置</h3>
       <div class="mt-5 flex items-center justify-center gap-3">
+        <Button variant="secondary" @click="openCreate('local')">
+          <ClipboardPaste class="h-4 w-4" />
+          添加节点
+        </Button>
         <Button @click="openCreate('remote')">
           <Link2 class="h-4 w-4" />
           添加订阅
-        </Button>
-        <Button variant="outline" @click="openCreate('local')">
-          <ClipboardPaste class="h-4 w-4" />
-          添加节点
         </Button>
       </div>
     </Card>
