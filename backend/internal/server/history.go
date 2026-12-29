@@ -110,7 +110,7 @@ func (s *Server) controller(ctx context.Context, path string) (io.ReadCloser, er
 	return resp.Body, nil
 }
 
-// Only the aggregate counts survive the request. Sample less often on busy devices.
+// Share the snapshot with the in-memory traffic ranking. Sample less often on busy devices.
 func (s *Server) sampleConnections(ctx context.Context) time.Duration {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
@@ -121,11 +121,12 @@ func (s *Server) sampleConnections(ctx context.Context) time.Duration {
 	defer b.Close()
 	var snapshot struct {
 		Memory      int64
-		Connections []struct{ Metadata struct{ Network string } }
+		Connections []connectionSample
 	}
 	if json.NewDecoder(io.LimitReader(b, 16<<20)).Decode(&snapshot) != nil {
 		return 30 * time.Second
 	}
+	s.ranking.observe(time.Now(), snapshot.Connections)
 	tcp, udp := 0, 0
 	for _, c := range snapshot.Connections {
 		switch c.Metadata.Network {

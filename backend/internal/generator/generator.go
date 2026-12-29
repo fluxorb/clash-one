@@ -304,73 +304,40 @@ func buildTemplateConfig(proxies []map[string]any, templateName string) map[stri
 	}
 }
 
-// buildACL4SSRGroups builds the ACL4SSR Enhanced template without country/region sub-groups.
-func buildACL4SSRGroups() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        "🚀 节点选择",
-			"type":        "select",
-			"proxies":     []string{"♻️ 自动选择", "DIRECT"},
-			"include-all": true,
-		},
-		{
-			"name":        "♻️ 自动选择",
-			"type":        "url-test",
-			"include-all": true,
-			"url":         "https://www.gstatic.com/generate_204",
-			"interval":    300,
-			"tolerance":   50,
-		},
-		{
-			"name":        "🤖 AI 服务",
-			"type":        "select",
-			"proxies":     []string{"🚀 节点选择", "♻️ 自动选择"},
-			"include-all": true,
-		},
-		{
-			"name":        "🐱 GitHub",
-			"type":        "select",
-			"proxies":     []string{"🚀 节点选择", "♻️ 自动选择", "🎯 全球直连"},
-			"include-all": true,
-		},
-		{
-			"name":        "📲 电报信息",
-			"type":        "select",
-			"proxies":     []string{"🚀 节点选择", "♻️ 自动选择"},
-			"include-all": true,
-		},
-		{
-			"name":        "🌍 国外媒体",
-			"type":        "select",
-			"proxies":     []string{"🚀 节点选择", "♻️ 自动选择"},
-			"include-all": true,
-		},
-		{
-			"name":    "Ⓜ️ 微软服务",
-			"type":    "select",
-			"proxies": []string{"🎯 全球直连", "🚀 节点选择", "♻️ 自动选择"},
-		},
-		{
-			"name":    "🍎 苹果服务",
-			"type":    "select",
-			"proxies": []string{"🎯 全球直连", "🚀 节点选择", "♻️ 自动选择"},
-		},
-		{
-			"name":    "🎯 全球直连",
-			"type":    "select",
-			"proxies": []string{"DIRECT", "🚀 节点选择"},
-		},
-		{
-			"name":    "🛑 全球拦截",
-			"type":    "select",
-			"proxies": []string{"REJECT", "DIRECT"},
-		},
-		{
-			"name":    "🐟 漏网之鱼",
-			"type":    "select",
-			"proxies": []string{"🚀 节点选择", "♻️ 自动选择", "🎯 全球直连"},
-		},
+func autoGroup(name string) map[string]any {
+	return map[string]any{
+		"name": name, "type": "url-test", "include-all": true,
+		"url": "https://www.gstatic.com/generate_204", "interval": 300, "tolerance": 50,
 	}
+}
+
+func serviceGroups(main, services []string, includeAll bool) []map[string]any {
+	group := func(name string, all bool, choices ...string) map[string]any {
+		g := map[string]any{"name": name, "type": "select", "proxies": choices}
+		if all {
+			g["include-all"] = true
+		}
+		return g
+	}
+	const node, auto, direct = "🚀 节点选择", "♻️ 自动选择", "🎯 全球直连"
+	github := append(append([]string{}, services...), direct)
+	return []map[string]any{
+		group(node, includeAll, main...),
+		autoGroup(auto),
+		group("🤖 AI 服务", includeAll, services...),
+		group("🐱 GitHub", includeAll, github...),
+		group("📲 电报信息", includeAll, services...),
+		group("🌍 国外媒体", includeAll, services...),
+		group("Ⓜ️ 微软服务", false, direct, node, auto),
+		group("🍎 苹果服务", false, direct, node, auto),
+		group(direct, false, "DIRECT", node),
+		group("🛑 全球拦截", false, "REJECT", "DIRECT"),
+		group("🐟 漏网之鱼", false, node, auto, direct),
+	}
+}
+
+func buildACL4SSRGroups() []map[string]any {
+	return serviceGroups([]string{"♻️ 自动选择", "DIRECT"}, []string{"🚀 节点选择", "♻️ 自动选择"}, true)
 }
 
 // buildRegionalAutoGroups builds the Global Regional Auto-Routing template with
@@ -407,61 +374,19 @@ func buildRegionalAutoGroups(proxies []map[string]any) []map[string]any {
 		regionNames = append(regionNames, "🌐 其它地区")
 	}
 
-	mainCandidates := make([]string, 0, len(regionNames)+3)
-	mainCandidates = append(mainCandidates, "♻️ 自动选择")
-	mainCandidates = append(mainCandidates, regionNames...)
-	mainCandidates = append(mainCandidates, "📋 全部节点", "DIRECT")
-
-	serviceCandidates := make([]string, 0, len(regionNames)+3)
-	serviceCandidates = append(serviceCandidates, "🚀 节点选择")
-	serviceCandidates = append(serviceCandidates, regionNames...)
-	serviceCandidates = append(serviceCandidates, "♻️ 自动选择", "📋 全部节点")
-
-	groups := []map[string]any{
-		{"name": "🚀 节点选择", "type": "select", "proxies": mainCandidates},
-		{
-			"name":        "♻️ 自动选择",
-			"type":        "url-test",
-			"include-all": true,
-			"url":         "https://www.gstatic.com/generate_204",
-			"interval":    300,
-			"tolerance":   50,
-		},
-		{"name": "🤖 AI 服务", "type": "select", "proxies": serviceCandidates},
-		{"name": "🐱 GitHub", "type": "select", "proxies": append(append([]string{}, serviceCandidates...), "🎯 全球直连")},
-		{"name": "📲 电报信息", "type": "select", "proxies": serviceCandidates},
-		{"name": "🌍 国外媒体", "type": "select", "proxies": serviceCandidates},
-		{"name": "Ⓜ️ 微软服务", "type": "select", "proxies": []string{"🎯 全球直连", "🚀 节点选择", "♻️ 自动选择"}},
-		{"name": "🍎 苹果服务", "type": "select", "proxies": []string{"🎯 全球直连", "🚀 节点选择", "♻️ 自动选择"}},
-		{"name": "🎯 全球直连", "type": "select", "proxies": []string{"DIRECT", "🚀 节点选择"}},
-		{"name": "🛑 全球拦截", "type": "select", "proxies": []string{"REJECT", "DIRECT"}},
-		{"name": "🐟 漏网之鱼", "type": "select", "proxies": []string{"🚀 节点选择", "♻️ 自动选择", "🎯 全球直连"}},
-	}
-
+	main := append([]string{"♻️ 自动选择"}, regionNames...)
+	services := append([]string{"🚀 节点选择"}, regionNames...)
+	groups := serviceGroups(append(main, "📋 全部节点", "DIRECT"), append(services, "♻️ 自动选择", "📋 全部节点"), false)
 	for _, spec := range activeRegions {
-		groups = append(groups, map[string]any{
-			"name":        spec.name,
-			"type":        "url-test",
-			"include-all": true,
-			"filter":      spec.pattern,
-			"url":         "https://www.gstatic.com/generate_204",
-			"interval":    300,
-			"tolerance":   50,
-		})
+		g := autoGroup(spec.name)
+		g["filter"] = spec.pattern
+		groups = append(groups, g)
 	}
-
 	if hasOther {
-		groups = append(groups, map[string]any{
-			"name":           "🌐 其它地区",
-			"type":           "url-test",
-			"include-all":    true,
-			"exclude-filter": "(?i)(" + strings.Join(excludePatterns, "|") + ")",
-			"url":            "https://www.gstatic.com/generate_204",
-			"interval":       300,
-			"tolerance":      50,
-		})
+		g := autoGroup("🌐 其它地区")
+		g["exclude-filter"] = "(?i)(" + strings.Join(excludePatterns, "|") + ")"
+		groups = append(groups, g)
 	}
-
 	groups = append(groups, map[string]any{
 		"name":        "📋 全部节点",
 		"type":        "select",

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { stopMonitoring } from '@/lib/live'
 import { Toaster } from 'vue-sonner'
 import { toast } from '@/lib/toast'
 import Sidebar, { type NavTab } from '@/components/layout/Sidebar.vue'
@@ -111,6 +112,7 @@ async function handleLogin() {
 
 function expire() {
   if (!authenticated.value) return
+  stopMonitoring()
   status.value = null
   authenticated.value = false
   activeTab.value = 'overview'
@@ -131,6 +133,7 @@ onMounted(() => {
   window.addEventListener('session-expired', expire)
   initAuth()
 })
+onUnmounted(stopMonitoring)
 onUnmounted(() => window.removeEventListener('session-expired', expire))
 </script>
 

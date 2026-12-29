@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"strconv"
@@ -30,79 +31,49 @@ func ParseContent(raw string, prefix string) (*ParseResult, error) {
 		return nil, errors.New("订阅或节点内容为空")
 	}
 
-	// 1. Try direct URI lines first if it clearly starts with a known scheme
+	links := func(text, format string) *ParseResult {
+		proxies, warnings := parseURILines(text, prefix)
+		return &ParseResult{Format: format, Proxies: proxies, Warnings: warnings}
+	}
 	if looksLikeURIList(trimmed) {
-		proxies, warnings := parseURILines(trimmed, prefix)
-		if len(proxies) == 0 {
-			return nil, fmt.Errorf("未解析出有效节点（%s）", strings.Join(warnings, "; "))
+		result := links(trimmed, "uri-list")
+		if len(result.Proxies) == 0 {
+			return nil, fmt.Errorf("未解析出有效节点（%s）", strings.Join(result.Warnings, "; "))
 		}
-		return &ParseResult{
-			Format:   "uri-list",
-			Proxies:  proxies,
-			Warnings: warnings,
-		}, nil
+		return result, nil
 	}
-
-	// 2. Try Clash YAML if it contains proxies or proxy-providers
 	var doc map[string]any
-	if err := yaml.Unmarshal([]byte(trimmed), &doc); err == nil && doc != nil {
-		if rawProxies, ok := doc["proxies"].([]any); ok && len(rawProxies) > 0 {
-			proxies := make([]map[string]any, 0, len(rawProxies))
-			renamed := make(map[string]string)
-			for _, item := range rawProxies {
-				if m, ok := item.(map[string]any); ok {
-					cp := cloneMap(m)
-					if prefix != "" {
-						if name, ok := cp["name"].(string); ok && !strings.HasPrefix(name, prefix) {
-							cp["name"] = prefix + name
-							renamed[name] = prefix + name
-						}
-					}
-					proxies = append(proxies, cp)
-				}
+	if err := yaml.Unmarshal([]byte(trimmed), &doc); err == nil {
+		rawNodes, _ := doc["proxies"].([]any)
+		proxies := make([]map[string]any, 0, len(rawNodes))
+		renamed := make(map[string]string)
+		for _, item := range rawNodes {
+			node, ok := item.(map[string]any)
+			if !ok {
+				continue
 			}
-			if len(proxies) > 0 {
-				if len(renamed) > 0 {
-					rewriteReferences(doc, proxies, renamed)
-				}
-				return &ParseResult{
-					Format:  "clash-yaml",
-					Proxies: proxies,
-					RawYAML: doc,
-				}, nil
+			cp := maps.Clone(node)
+			if name, ok := cp["name"].(string); ok && !strings.HasPrefix(name, prefix) {
+				cp["name"] = prefix + name
+				renamed[name] = prefix + name
 			}
+			proxies = append(proxies, cp)
 		}
-		if _, hasProviders := doc["proxy-providers"]; hasProviders {
-			return &ParseResult{
-				Format:  "clash-yaml",
-				Proxies: []map[string]any{},
-				RawYAML: doc,
-			}, nil
+		if len(renamed) > 0 {
+			rewriteReferences(doc, proxies, renamed)
+		}
+		if _, providers := doc["proxy-providers"]; len(proxies) > 0 || providers {
+			return &ParseResult{Format: "clash-yaml", Proxies: proxies, RawYAML: doc}, nil
 		}
 	}
-
-	// 3. Try Base64 decoding (standard, raw, URL-safe)
 	if decoded, ok := decodeBase64Flexible(trimmed); ok && looksLikeURIList(decoded) {
-		proxies, warnings := parseURILines(decoded, prefix)
-		if len(proxies) > 0 {
-			return &ParseResult{
-				Format:   "base64",
-				Proxies:  proxies,
-				Warnings: warnings,
-			}, nil
+		if result := links(decoded, "base64"); len(result.Proxies) > 0 {
+			return result, nil
 		}
 	}
-
-	// 4. Fallback: scan all lines for any embedded proxy URIs
-	proxies, warnings := parseURILines(trimmed, prefix)
-	if len(proxies) > 0 {
-		return &ParseResult{
-			Format:   "uri-list",
-			Proxies:  proxies,
-			Warnings: warnings,
-		}, nil
+	if result := links(trimmed, "uri-list"); len(result.Proxies) > 0 {
+		return result, nil
 	}
-
 	return nil, errors.New("无法识别的内容格式：既不是有效的 Clash YAML，也未找到可解析的节点链接（支持 vless/vmess/trojan/ss/hysteria2/tuic/socks5/http 及 Base64 订阅）")
 }
 
@@ -166,69 +137,111 @@ func ParseSingleURI(uri string) (map[string]any, error) {
 		uri = uri[len("proxy:"):]
 		lower = lower[len("proxy:"):]
 	}
-	switch {
-	case strings.HasPrefix(lower, "vless://"):
-		return parseVLESS(uri)
-	case strings.HasPrefix(lower, "vmess://"):
+	scheme, _, ok := strings.Cut(lower, "://")
+	if !ok {
+		return nil, errors.New("不支持的协议前缀")
+	}
+	switch scheme {
+	case "vmess":
 		return parseVMess(uri)
-	case strings.HasPrefix(lower, "trojan://"):
-		return parseTrojan(uri)
-	case strings.HasPrefix(lower, "ss://"):
+	case "ss":
 		return parseSS(uri)
-	case strings.HasPrefix(lower, "hysteria2://"), strings.HasPrefix(lower, "hy2://"):
-		return parseHysteria2(uri)
-	case strings.HasPrefix(lower, "tuic://"):
-		return parseTUIC(uri)
-	case strings.HasPrefix(lower, "socks5://"), strings.HasPrefix(lower, "socks://"):
-		return parseSocks5(uri)
-	case strings.HasPrefix(lower, "http://"), strings.HasPrefix(lower, "https://"):
-		return parseHTTP(uri)
+	case "hy2":
+		scheme, uri = "hysteria2", "hysteria2://"+uri[6:]
+	case "socks":
+		scheme = "socks5"
+	case "https":
+		scheme = "http"
+	case "vless", "trojan", "hysteria2", "tuic", "socks5", "http":
 	default:
 		return nil, errors.New("不支持的协议前缀")
 	}
+	return parseURLProxy(uri, scheme)
 }
 
-func parseVLESS(raw string) (map[string]any, error) {
+// These protocols share URL authority, fragment naming and TLS query options.
+func parseURLProxy(raw, kind string) (map[string]any, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return nil, err
 	}
-	uuid := u.User.Username()
-	host := u.Hostname()
+	host, user := u.Hostname(), u.User.Username()
 	port, err := strconv.Atoi(u.Port())
-	if uuid == "" || host == "" || err != nil {
-		return nil, errors.New("VLESS 链接缺少 uuid、server 或 port")
+	label := strings.ToUpper(kind)
+	var credential string
+	switch kind {
+	case "tuic", "vless":
+		credential = "uuid"
+	case "trojan":
+		label, credential = "Trojan", "password"
+	case "hysteria2":
+		label, credential = "Hysteria2", "password"
 	}
+	if host == "" || err != nil || (credential != "" && user == "") {
+		if kind == "http" {
+			return nil, errors.New("HTTP 代理链接缺少 server 或 port")
+		}
+		if credential != "" {
+			credential += "、"
+		}
+		return nil, fmt.Errorf("%s 链接缺少 %sserver 或 port", label, credential)
+	}
+	if kind == "hysteria2" {
+		label = "HY2"
+	}
+	name := decodeFragment(u.Fragment, fmt.Sprintf("%s-%s:%d", label, host, port))
+	p := map[string]any{"name": name, "type": kind, "server": host, "port": port}
+	if kind == "socks5" || kind == "trojan" || kind == "vless" {
+		p["udp"] = true
+	}
+	if credential == "" {
+		if u.Scheme == "https" {
+			p["tls"] = true
+		}
+		if user != "" {
+			p["username"] = user
+			if password, ok := u.User.Password(); ok {
+				p["password"] = password
+			}
+		}
+		return p, nil
+	}
+	p[credential] = user
 	q := u.Query()
-	name := decodeFragment(u.Fragment, fmt.Sprintf("VLESS-%s:%d", host, port))
-
-	p := map[string]any{
-		"name":   name,
-		"type":   "vless",
-		"server": host,
-		"port":   port,
-		"uuid":   uuid,
-		"udp":    true,
+	option := func(key, value string) {
+		if value != "" {
+			p[key] = value
+		}
 	}
-	if flow := q.Get("flow"); flow != "" {
-		p["flow"] = flow
-	}
-	if fp := firstNonEmpty(q.Get("fp"), q.Get("fingerprint")); fp != "" {
-		p["client-fingerprint"] = fp
-	}
-
+	sniKey, sni, insecure := "sni", q.Get("sni"), "allowInsecure"
 	security := strings.ToLower(q.Get("security"))
-	if security == "tls" || security == "reality" {
+	if kind == "vless" || kind == "trojan" {
+		sni = firstNonEmpty(sni, q.Get("peer"))
+		option("client-fingerprint", firstNonEmpty(q.Get("fp"), q.Get("fingerprint")))
+		network := strings.ToLower(firstNonEmpty(q.Get("type"), "tcp"))
+		if kind == "vless" && network == "tcp" {
+			p["network"] = network
+		}
+		applyTransport(p, network, q)
+	}
+	switch kind {
+	case "tuic":
+		insecure = "allow_insecure"
+		p["password"], _ = u.User.Password()
+		option("congestion-controller", q.Get("congestion_control"))
+		option("udp-relay-mode", q.Get("udp_relay_mode"))
+	case "hysteria2":
+		if obfs := q.Get("obfs"); obfs != "" {
+			p["obfs"] = obfs
+			option("obfs-password", q.Get("obfs-password"))
+		}
+	case "vless":
+		option("flow", q.Get("flow"))
+		if security != "tls" && security != "reality" {
+			return p, nil
+		}
+		sniKey = "servername"
 		p["tls"] = true
-		if sni := firstNonEmpty(q.Get("sni"), q.Get("peer")); sni != "" {
-			p["servername"] = sni
-		}
-		if alpn := q.Get("alpn"); alpn != "" {
-			p["alpn"] = splitCSV(alpn)
-		}
-		if isTrue(q.Get("allowInsecure")) || isTrue(q.Get("insecure")) {
-			p["skip-cert-verify"] = true
-		}
 		if security == "reality" {
 			ro := map[string]any{}
 			if pbk := q.Get("pbk"); pbk != "" {
@@ -245,12 +258,13 @@ func parseVLESS(raw string) (map[string]any, error) {
 			}
 		}
 	}
-
-	network := strings.ToLower(firstNonEmpty(q.Get("type"), "tcp"))
-	if network == "tcp" {
-		p["network"] = network
+	option(sniKey, sni)
+	if alpn := q.Get("alpn"); alpn != "" {
+		p["alpn"] = splitCSV(alpn)
 	}
-	applyTransport(p, network, q)
+	if isTrue(q.Get(insecure)) || isTrue(q.Get("insecure")) {
+		p["skip-cert-verify"] = true
+	}
 	return p, nil
 }
 
@@ -326,43 +340,6 @@ func parseVMess(raw string) (map[string]any, error) {
 		q.Set("headerType", v.Type)
 	}
 	applyTransport(p, netType, q)
-	return p, nil
-}
-
-func parseTrojan(raw string) (map[string]any, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, err
-	}
-	password := u.User.Username()
-	host := u.Hostname()
-	port, err := strconv.Atoi(u.Port())
-	if password == "" || host == "" || err != nil {
-		return nil, errors.New("Trojan 链接缺少 password、server 或 port")
-	}
-	q := u.Query()
-	name := decodeFragment(u.Fragment, fmt.Sprintf("Trojan-%s:%d", host, port))
-	p := map[string]any{
-		"name":     name,
-		"type":     "trojan",
-		"server":   host,
-		"port":     port,
-		"password": password,
-		"udp":      true,
-	}
-	if sni := firstNonEmpty(q.Get("sni"), q.Get("peer")); sni != "" {
-		p["sni"] = sni
-	}
-	if alpn := q.Get("alpn"); alpn != "" {
-		p["alpn"] = splitCSV(alpn)
-	}
-	if isTrue(q.Get("allowInsecure")) || isTrue(q.Get("insecure")) {
-		p["skip-cert-verify"] = true
-	}
-	if fp := firstNonEmpty(q.Get("fp"), q.Get("fingerprint")); fp != "" {
-		p["client-fingerprint"] = fp
-	}
-	applyTransport(p, strings.ToLower(firstNonEmpty(q.Get("type"), "tcp")), q)
 	return p, nil
 }
 
@@ -442,185 +419,35 @@ func parseSS(raw string) (map[string]any, error) {
 	}, nil
 }
 
-func parseHysteria2(raw string) (map[string]any, error) {
-	norm := raw
-	if strings.HasPrefix(strings.ToLower(norm), "hy2://") {
-		norm = "hysteria2://" + norm[6:]
-	}
-	u, err := url.Parse(norm)
-	if err != nil {
-		return nil, err
-	}
-	password := u.User.Username()
-	host := u.Hostname()
-	port, err := strconv.Atoi(u.Port())
-	if password == "" || host == "" || err != nil {
-		return nil, errors.New("Hysteria2 链接缺少 password、server 或 port")
-	}
-	q := u.Query()
-	name := decodeFragment(u.Fragment, fmt.Sprintf("HY2-%s:%d", host, port))
-	p := map[string]any{
-		"name":     name,
-		"type":     "hysteria2",
-		"server":   host,
-		"port":     port,
-		"password": password,
-	}
-	if sni := q.Get("sni"); sni != "" {
-		p["sni"] = sni
-	}
-	if obfs := q.Get("obfs"); obfs != "" {
-		p["obfs"] = obfs
-		if obfsPwd := q.Get("obfs-password"); obfsPwd != "" {
-			p["obfs-password"] = obfsPwd
-		}
-	}
-	if isTrue(q.Get("insecure")) || isTrue(q.Get("allowInsecure")) {
-		p["skip-cert-verify"] = true
-	}
-	if alpn := q.Get("alpn"); alpn != "" {
-		p["alpn"] = splitCSV(alpn)
-	}
-	return p, nil
-}
-
-func parseTUIC(raw string) (map[string]any, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, err
-	}
-	uuid := u.User.Username()
-	password, _ := u.User.Password()
-	host := u.Hostname()
-	port, err := strconv.Atoi(u.Port())
-	if uuid == "" || host == "" || err != nil {
-		return nil, errors.New("TUIC 链接缺少 uuid、server 或 port")
-	}
-	q := u.Query()
-	name := decodeFragment(u.Fragment, fmt.Sprintf("TUIC-%s:%d", host, port))
-	p := map[string]any{
-		"name":     name,
-		"type":     "tuic",
-		"server":   host,
-		"port":     port,
-		"uuid":     uuid,
-		"password": password,
-	}
-	if sni := q.Get("sni"); sni != "" {
-		p["sni"] = sni
-	}
-	if cc := q.Get("congestion_control"); cc != "" {
-		p["congestion-controller"] = cc
-	}
-	if udpMode := q.Get("udp_relay_mode"); udpMode != "" {
-		p["udp-relay-mode"] = udpMode
-	}
-	if alpn := q.Get("alpn"); alpn != "" {
-		p["alpn"] = splitCSV(alpn)
-	}
-	if isTrue(q.Get("allow_insecure")) || isTrue(q.Get("insecure")) {
-		p["skip-cert-verify"] = true
-	}
-	return p, nil
-}
-
-func parseSocks5(raw string) (map[string]any, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, err
-	}
-	host := u.Hostname()
-	port, err := strconv.Atoi(u.Port())
-	if host == "" || err != nil {
-		return nil, errors.New("SOCKS5 链接缺少 server 或 port")
-	}
-	name := decodeFragment(u.Fragment, fmt.Sprintf("SOCKS5-%s:%d", host, port))
-	p := map[string]any{
-		"name":   name,
-		"type":   "socks5",
-		"server": host,
-		"port":   port,
-		"udp":    true,
-	}
-	if u.User != nil && u.User.Username() != "" {
-		p["username"] = u.User.Username()
-		if pwd, ok := u.User.Password(); ok {
-			p["password"] = pwd
-		}
-	}
-	return p, nil
-}
-
-func parseHTTP(raw string) (map[string]any, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, err
-	}
-	host := u.Hostname()
-	port, err := strconv.Atoi(u.Port())
-	if host == "" || err != nil {
-		return nil, errors.New("HTTP 代理链接缺少 server 或 port")
-	}
-	name := decodeFragment(u.Fragment, fmt.Sprintf("HTTP-%s:%d", host, port))
-	p := map[string]any{
-		"name":   name,
-		"type":   "http",
-		"server": host,
-		"port":   port,
-	}
-	if strings.EqualFold(u.Scheme, "https") {
-		p["tls"] = true
-	}
-	if u.User != nil && u.User.Username() != "" {
-		p["username"] = u.User.Username()
-		if pwd, ok := u.User.Password(); ok {
-			p["password"] = pwd
-		}
-	}
-	return p, nil
-}
-
 func applyTransport(p map[string]any, netType string, q url.Values) {
 	switch netType {
-	case "ws":
-		p["network"] = "ws"
-		wsOpts := map[string]any{}
-		if path := q.Get("path"); path != "" {
-			wsOpts["path"] = path
-		}
-		if host := q.Get("host"); host != "" {
-			wsOpts["headers"] = map[string]any{"Host": host}
-		}
-		if len(wsOpts) > 0 {
-			p["ws-opts"] = wsOpts
-		}
 	case "grpc":
 		p["network"] = "grpc"
 		if sn := firstNonEmpty(q.Get("serviceName"), q.Get("path")); sn != "" {
 			p["grpc-opts"] = map[string]any{"grpc-service-name": sn}
 		}
-	case "h2", "http":
-		p["network"] = "h2"
-		h2Opts := map[string]any{}
+	case "ws", "httpupgrade", "h2", "http":
+		network := "ws"
+		opts := map[string]any{}
 		if path := q.Get("path"); path != "" {
-			h2Opts["path"] = path
+			opts["path"] = path
 		}
-		if host := q.Get("host"); host != "" {
-			h2Opts["host"] = splitCSV(host)
+		host := q.Get("host")
+		if netType == "h2" || netType == "http" {
+			network = "h2"
+			if host != "" {
+				opts["host"] = splitCSV(host)
+			}
+		} else if host != "" {
+			opts["headers"] = map[string]any{"Host": host}
 		}
-		if len(h2Opts) > 0 {
-			p["h2-opts"] = h2Opts
+		if netType == "httpupgrade" {
+			opts["v2ray-http-upgrade"] = true
 		}
-	case "httpupgrade":
-		p["network"] = "ws"
-		wsOpts := map[string]any{"v2ray-http-upgrade": true}
-		if path := q.Get("path"); path != "" {
-			wsOpts["path"] = path
+		p["network"] = network
+		if len(opts) > 0 {
+			p[network+"-opts"] = opts
 		}
-		if host := q.Get("host"); host != "" {
-			wsOpts["headers"] = map[string]any{"Host": host}
-		}
-		p["ws-opts"] = wsOpts
 	}
 }
 
@@ -689,12 +516,4 @@ func anyToInt(v any) int {
 	default:
 		return 0
 	}
-}
-
-func cloneMap(src map[string]any) map[string]any {
-	dst := make(map[string]any, len(src))
-	for k, v := range src {
-		dst[k] = v
-	}
-	return dst
 }

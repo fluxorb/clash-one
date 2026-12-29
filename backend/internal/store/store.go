@@ -91,10 +91,9 @@ type AppState struct {
 
 // Store manages thread-safe persistence of AppState.
 type Store struct {
-	mu      sync.RWMutex
-	dataDir string
-	path    string
-	state   AppState
+	mu    sync.RWMutex
+	path  string
+	state AppState
 }
 
 func DefaultSettings() Settings {
@@ -117,8 +116,7 @@ func New(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{
-		dataDir: dataDir,
-		path:    filepath.Join(dataDir, "state.json"),
+		path: filepath.Join(dataDir, "state.json"),
 		state: AppState{
 			Profiles: []Profile{},
 			Settings: DefaultSettings(),
@@ -128,10 +126,6 @@ func New(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	return s, nil
-}
-
-func (s *Store) DataDir() string {
-	return s.dataDir
 }
 
 func (s *Store) load() error {
@@ -231,19 +225,6 @@ func (s *Store) GetProfile(id string) (Profile, bool) {
 	return Profile{}, false
 }
 
-func (s *Store) UpsertProfile(p Profile) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for i := range s.state.Profiles {
-		if s.state.Profiles[i].ID == p.ID {
-			s.state.Profiles[i] = p
-			return s.saveLocked()
-		}
-	}
-	s.state.Profiles = append(s.state.Profiles, p)
-	return s.saveLocked()
-}
-
 func (p Profile) Equal(other Profile) bool {
 	return reflect.DeepEqual(p, other)
 }
@@ -264,47 +245,4 @@ func (s *Store) SaveRefresh(before, after Profile) error {
 		}
 	}
 	return errors.New("更新期间配置已变更，请重新加载后再试")
-}
-
-func (s *Store) DeleteProfile(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	idx := -1
-	for i, p := range s.state.Profiles {
-		if p.ID == id {
-			idx = i
-			break
-		}
-	}
-	if idx == -1 {
-		return os.ErrNotExist
-	}
-	s.state.Profiles = append(s.state.Profiles[:idx], s.state.Profiles[idx+1:]...)
-	if s.state.ActiveProfileID == id {
-		if len(s.state.Profiles) > 0 {
-			s.state.ActiveProfileID = s.state.Profiles[0].ID
-		} else {
-			s.state.ActiveProfileID = ""
-		}
-	}
-	return s.saveLocked()
-}
-
-func (s *Store) SetActiveProfile(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if id != "" {
-		found := false
-		for _, p := range s.state.Profiles {
-			if p.ID == id {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return os.ErrNotExist
-		}
-	}
-	s.state.ActiveProfileID = id
-	return s.saveLocked()
 }

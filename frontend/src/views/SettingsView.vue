@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { toast } from '@/lib/toast'
 import { Check, ChevronDown, Copy, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
+import TrafficSettings from '@/components/TrafficSettings.vue'
 import AccountSettings from '@/components/AccountSettings.vue'
 import ResourceUpdates from '@/components/ResourceUpdates.vue'
 import Button from '@/components/ui/Button.vue'
@@ -46,6 +47,13 @@ const proxyEnvSnippet = computed(
     `HTTPS_PROXY=http://${hostIp.value}:${form.mixedPort}\nHTTP_PROXY=http://${hostIp.value}:${form.mixedPort}\nNO_PROXY=localhost,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`
 )
 
+const switches = [
+  ['allowLan', '允许局域网设备连接 (allow-lan)', '开启后同局域网的电脑、手机或其他 Docker 容器均可使用代理'],
+  ['tunEnable', '启用 TUN 模式（透明网关）', '需在 docker-compose 中启用 cap_add: NET_ADMIN 并挂载 /dev/net/tun'],
+  ['fakeIp', '启用 Fake-IP DNS', '降低 DNS 解析延迟并提升分流准确性'],
+  ['tcpConcurrent', 'TCP 并发连接 (tcp-concurrent)', '多 IP 并发握手以加快连接建立'],
+  ['ipv6', '启用 IPv6', '无 IPv6 代理环境建议关闭以减少连接超时'],
+] as const
 const formKeys: Array<keyof Settings> = ['mixedPort', 'allowLan', 'ipv6', 'logLevel', 'tunEnable', 'tcpConcurrent', 'fakeIp']
 function snapshotForm() {
   return JSON.stringify(formKeys.map((k) => form[k]))
@@ -210,40 +218,13 @@ onUnmounted(() => {
       </div>
 
       <div class="divide-y divide-border pt-2">
-        <div class="flex items-center justify-between gap-4 -mx-2 rounded-lg px-2 py-3 transition-colors hover:bg-muted/30">
+        <div v-for="[key, label, hint] in switches" :key="key"
+          class="flex items-center justify-between gap-4 -mx-2 rounded-lg px-2 py-3 transition-colors hover:bg-muted/30">
           <div>
-            <div class="text-sm font-medium">允许局域网设备连接 (allow-lan)</div>
-            <div class="text-xs text-muted-foreground">开启后同局域网的电脑、手机或其他 Docker 容器均可使用代理</div>
+            <div class="text-sm font-medium">{{ label }}</div>
+            <div class="text-xs text-muted-foreground">{{ hint }}</div>
           </div>
-          <Switch v-model="form.allowLan" />
-        </div>
-        <div class="flex items-center justify-between gap-4 -mx-2 rounded-lg px-2 py-3 transition-colors hover:bg-muted/30">
-          <div>
-            <div class="text-sm font-medium">启用 TUN 模式（透明网关）</div>
-            <div class="text-xs text-muted-foreground">需在 docker-compose 中启用 cap_add: NET_ADMIN 并挂载 /dev/net/tun</div>
-          </div>
-          <Switch v-model="form.tunEnable" />
-        </div>
-        <div class="flex items-center justify-between gap-4 -mx-2 rounded-lg px-2 py-3 transition-colors hover:bg-muted/30">
-          <div>
-            <div class="text-sm font-medium">启用 Fake-IP DNS</div>
-            <div class="text-xs text-muted-foreground">降低 DNS 解析延迟并提升分流准确性</div>
-          </div>
-          <Switch v-model="form.fakeIp" />
-        </div>
-        <div class="flex items-center justify-between gap-4 -mx-2 rounded-lg px-2 py-3 transition-colors hover:bg-muted/30">
-          <div>
-            <div class="text-sm font-medium">TCP 并发连接 (tcp-concurrent)</div>
-            <div class="text-xs text-muted-foreground">多 IP 并发握手以加快连接建立</div>
-          </div>
-          <Switch v-model="form.tcpConcurrent" />
-        </div>
-        <div class="flex items-center justify-between gap-4 -mx-2 rounded-lg px-2 py-3 transition-colors hover:bg-muted/30">
-          <div>
-            <div class="text-sm font-medium">启用 IPv6</div>
-            <div class="text-xs text-muted-foreground">无 IPv6 代理环境建议关闭以减少连接超时</div>
-          </div>
-          <Switch v-model="form.ipv6" />
+          <Switch v-model="form[key]" :aria-label="label" />
         </div>
       </div>
     </Card>
@@ -252,6 +233,7 @@ onUnmounted(() => {
       <div class="min-w-0 space-y-5">
         <!-- Account & Password -->
         <AccountSettings />
+        <TrafficSettings />
 
         <!-- Core Maintenance & Version Info -->
         <Card class="p-5 space-y-4">

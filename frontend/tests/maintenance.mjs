@@ -56,3 +56,38 @@ assert.equal(enter('  port: 36113', 8), '  port: \n  36113')
 assert.equal(enter('  - DIRECTxyz', 10, 13), '  - DIRECT\n  - ')
 assert.equal(enter('  -12'), '  -12\n  ')
 console.log('YAML 缩进与列表续写测试通过')
+
+const { nextSnapshot, correlate, parseLog, levels, isDirect } = await load('monitor')
+assert.deepEqual(levels, ['all', 'debug', 'info', 'warn', 'error'])
+const metadata = { network: 'tcp', sourceIP: '192.0.2.1', sourcePort: '5678', host: 'example.org', destinationPort: '443' }
+const item = { id: 'a', download: 100, upload: 20, metadata }
+const start = nextSnapshot({ active: [], closed: [], at: 0 }, [item], 1000)
+const lines = ['debug', 'info', 'warning', 'error'].map(type => parseLog({
+  type, payload: '[TCP] ' + (type === 'warning' ? 'dial DIRECT ' : '') +
+    '192.0.2.1:5678(app.exe) --> example.org:443 match Domain using DIRECT',
+}))
+start.active = correlate(start.active, lines)
+assert.deepEqual(start.active[0].levels, levels.slice(1))
+for (const mismatch of [{ sourcePort: '6789' }, { network: 'udp' }, { host: 'example.com' }]) {
+  assert.equal(correlate([{ ...item, metadata: { ...metadata, ...mismatch } }], lines)[0].levels, undefined)
+}
+const v6 = { ...item, metadata: { ...metadata, sourceIP: '::1', network: 'udp' } }
+assert.deepEqual(correlate([v6], [parseLog({ type: 'info', payload: '[UDP] [::1]:5678 --> example.org:443 using DIRECT' })])[0].levels, ['info'])
+const second = nextSnapshot(start, [{ ...item, download: 300, upload: 60 }], 3000)
+assert.equal(second.active[0].downRate, 100)
+assert.equal(second.active[0].upRate, 20)
+const end = nextSnapshot(second, [], 4000)
+assert.equal(end.active.length, 0)
+assert.equal(end.closed[0].closedAt, 4000)
+assert.deepEqual(end.closed[0].levels, levels.slice(1))
+assert.equal(nextSnapshot(end, [], 5000).closed.length, 1)
+assert.equal(nextSnapshot(end, [item], 5000).closed.length, 0)
+const many = nextSnapshot(start, Array.from({ length: 520 }, (_, i) => ({ ...item, id: String(i) })), 2000)
+assert.equal(nextSnapshot(many, [], 3000).closed.length, 500)
+const proxies = { group: { now: 'choice' }, choice: { now: 'DIRECT' } }
+assert.equal(isDirect('group', proxies), true)
+proxies.choice.now = 'proxy'
+assert.equal(isDirect('group', proxies), false)
+proxies.choice.now = 'group'
+assert.equal(isDirect('group', proxies), false)
+console.log('日志级别关联、连接快照、关闭历史及直连选择测试通过')

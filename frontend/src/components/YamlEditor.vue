@@ -49,82 +49,53 @@ function escapeHtml(str: string): string {
 // Avoids regex-on-HTML corruption!
 const FLOW_TOKEN_RE = /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|[{}\[\],]|([a-zA-Z0-9_@.-]+)(\s*:)|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?/g
 
+const tokenStyles = {
+  text: 'text-[#d4d4d4]', string: 'text-[#ce9178]', number: 'text-[#b5cea8]',
+  boolean: 'text-[#569cd6]', punctuation: 'text-[#ffd700]', key: 'text-[#9cdcfe]', comment: 'text-[#6a9955]',
+}
+function token(type: keyof typeof tokenStyles, value: string) {
+  return `<span class="${tokenStyles[type]}">${escapeHtml(value)}</span>`
+}
+
 function highlightFlow(raw: string): string {
   let out = ''
-  let lastIdx = 0
-  FLOW_TOKEN_RE.lastIndex = 0
-  let m: RegExpExecArray | null
-  while ((m = FLOW_TOKEN_RE.exec(raw)) !== null) {
-    if (m.index > lastIdx) {
-      out += `<span class="text-[#d4d4d4]">${escapeHtml(raw.slice(lastIdx, m.index))}</span>`
-    }
-    const tok = m[0]
-    if (tok.startsWith("'") || tok.startsWith('"')) {
-      out += `<span class="text-[#ce9178]">${escapeHtml(tok)}</span>`
-    } else if (tok === '{' || tok === '}' || tok === '[' || tok === ']' || tok === ',') {
-      out += `<span class="text-[#ffd700]">${escapeHtml(tok)}</span>`
-    } else if (m[1] && m[2]) {
-      out += `<span class="text-[#9cdcfe]">${escapeHtml(m[1])}</span><span class="text-[#d4d4d4]">${escapeHtml(m[2])}</span>`
-    } else if (/^(?:true|false|null)$/.test(tok)) {
-      out += `<span class="text-[#569cd6]">${tok}</span>`
-    } else {
-      out += `<span class="text-[#b5cea8]">${tok}</span>`
-    }
-    lastIdx = m.index + tok.length
+  let last = 0
+  for (const { 0: value, 1: key, 2: colon, index } of raw.matchAll(FLOW_TOKEN_RE)) {
+    if (index > last) out += token('text', raw.slice(last, index))
+    if (key) out += token('key', key) + token('text', colon)
+    else if (/^['"]/.test(value)) out += token('string', value)
+    else if ('{}[],'.includes(value)) out += token('punctuation', value)
+    else out += token(/^(true|false|null)$/.test(value) ? 'boolean' : 'number', value)
+    last = index + value.length
   }
-  if (lastIdx < raw.length) {
-    out += `<span class="text-[#d4d4d4]">${escapeHtml(raw.slice(lastIdx))}</span>`
-  }
-  return out
+  return last < raw.length ? out + token('text', raw.slice(last)) : out
 }
 
 function highlightScalar(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed) return escapeHtml(raw)
-
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return highlightFlow(raw)
-  }
-
-  if (
-    (trimmed.startsWith("'") && trimmed.endsWith("'")) ||
-    (trimmed.startsWith('"') && trimmed.endsWith('"'))
-  ) {
-    return `<span class="text-[#ce9178]">${escapeHtml(raw)}</span>`
-  }
-
-  if (/^(true|false|yes|no|null|~)$/i.test(trimmed)) {
-    return `<span class="text-[#569cd6]">${escapeHtml(raw)}</span>`
-  }
-
-  if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
-    return `<span class="text-[#b5cea8]">${escapeHtml(raw)}</span>`
-  }
-
-  const commentIdx = raw.indexOf(' #')
-  if (commentIdx !== -1) {
-    return (
-      highlightScalar(raw.slice(0, commentIdx)) +
-      `<span class="text-[#6a9955]">${escapeHtml(raw.slice(commentIdx))}</span>`
-    )
-  }
-
-  return `<span class="text-[#ce9178]">${escapeHtml(raw)}</span>`
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) return highlightFlow(raw)
+  if (/^['"]/.test(trimmed) && trimmed.endsWith(trimmed[0])) return token('string', raw)
+  if (/^(true|false|yes|no|null|~)$/i.test(trimmed)) return token('boolean', raw)
+  if (/^-?\d+(\.\d+)?$/.test(trimmed)) return token('number', raw)
+  const comment = raw.indexOf(' #')
+  if (comment < 0) return token('string', raw)
+  return highlightScalar(raw.slice(0, comment)) + token('comment', raw.slice(comment))
 }
 
 function highlightLine(line: string): string {
   if (!line) return ' '
 
   if (/^\s*#/.test(line)) {
-    return `<span class="text-[#6a9955]">${escapeHtml(line)}</span>`
+    return token('comment', line)
   }
 
   const kvMatch = line.match(/^(\s*(?:-\s+)?)([^:#\n][^:\n]*?)(:)(\s*)(.*)$/)
   if (kvMatch) {
     const [, prefix, key, colon, space, val] = kvMatch
     const styledPrefix = escapeHtml(prefix).replace('-', '<span class="text-[#569cd6]">-</span>')
-    const styledKey = `<span class="text-[#9cdcfe]">${escapeHtml(key)}</span>`
-    const styledColon = `<span class="text-[#d4d4d4]">${colon}</span>`
+    const styledKey = token('key', key)
+    const styledColon = token('text', colon)
     const styledVal = val ? highlightScalar(val) : ''
     return `${styledPrefix}${styledKey}${styledColon}${escapeHtml(space)}${styledVal}`
   }
@@ -135,17 +106,8 @@ function highlightLine(line: string): string {
     return `${escapeHtml(indent)}<span class="text-[#569cd6]">${dash}</span>${escapeHtml(space)}${highlightScalar(val)}`
   }
 
-  const uriMatch = line.match(/^([a-zA-Z0-9+.-]+:\/\/)(.*)$/)
-  if (uriMatch) {
-    const [, scheme, rest] = uriMatch
-    const hashIdx = rest.indexOf('#')
-    if (hashIdx !== -1) {
-      return `<span class="text-[#569cd6]">${escapeHtml(scheme)}</span><span class="text-[#d4d4d4]">${escapeHtml(rest.slice(0, hashIdx))}</span><span class="text-[#ce9178]">${escapeHtml(rest.slice(hashIdx))}</span>`
-    }
-    return `<span class="text-[#569cd6]">${escapeHtml(scheme)}</span><span class="text-[#d4d4d4]">${escapeHtml(rest)}</span>`
-  }
-
-  return `<span class="text-[#d4d4d4]">${escapeHtml(line)}</span>`
+  // URI schemes already match the key/value branch above.
+  return token('text', line)
 }
 
 const highlightedHtml = computed(() => {

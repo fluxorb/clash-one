@@ -15,7 +15,8 @@ import {
   LogOut,
 } from 'lucide-vue-next'
 import { cn, formatBytes } from '@/lib/utils'
-import { wsUrl, type SystemStatus } from '@/lib/api'
+import { stream } from '@/lib/live'
+import type { SystemStatus } from '@/lib/api'
 
 export type NavTab = 'overview' | 'proxies' | 'profiles' | 'connections' | 'rules' | 'logs' | 'settings'
 
@@ -72,36 +73,14 @@ onUnmounted(() => desktop.removeEventListener('change', updateTrafficVisibility)
 
 const upSpeed = ref(0)
 const downSpeed = ref(0)
-let ws: WebSocket | null = null
-let reconnectTimer: number | null = null
-
-function connectTraffic() {
-  try {
-    ws = new WebSocket(wsUrl('/api/mihomo/traffic'))
-    ws.onmessage = (ev) => {
-      try {
-        const d = JSON.parse(ev.data)
-        upSpeed.value = d.up || 0
-        downSpeed.value = d.down || 0
-      } catch {}
-    }
-    ws.onclose = () => {
-      upSpeed.value = downSpeed.value = 0
-      reconnectTimer = window.setTimeout(connectTraffic, 4000)
-    }
-  } catch {}
-}
-
-function disconnectTraffic() {
-  if (reconnectTimer) clearTimeout(reconnectTimer)
-  if (ws) ws.onclose = null
-  ws?.close()
-}
-watch(() => !showTraffic.value || props.activeTab === 'overview', hidden => {
-  if (hidden) disconnectTraffic()
-  else connectTraffic()
+watch(() => !showTraffic.value || props.activeTab === 'overview', (hidden, _, cleanup) => {
+  if (hidden) return
+  const reset = () => { upSpeed.value = downSpeed.value = 0 }
+  cleanup(stream('traffic', ref('连接中'), data => {
+    upSpeed.value = data.up || 0
+    downSpeed.value = data.down || 0
+  }, reset, 4000))
 }, { immediate: true })
-onUnmounted(disconnectTraffic)
 </script>
 
 <template>

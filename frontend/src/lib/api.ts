@@ -7,11 +7,7 @@ export interface SubscriptionInfo {
 
 export type ProfileTemplate = 'acl4ssr' | 'regional-auto'
 
-export interface Profile {
-  fileOverrides?: string
-  prependRules?: string[]
-  appendRules?: string[]
-  id: string
+interface ProfileInput {
   name: string
   description?: string
   type: 'remote' | 'local'
@@ -21,13 +17,22 @@ export interface Profile {
   prefix?: string
   userAgent?: string
   httpTimeout?: number
-  updateInterval: number
+  updateInterval?: number
   useSystemProxy?: boolean
   useCoreProxy?: boolean
   allowInsecure?: boolean
   autoUpdate?: boolean
-  fixedOnly?: boolean
   rawContent?: string
+}
+
+export interface Profile extends ProfileInput {
+
+  fileOverrides?: string
+  prependRules?: string[]
+  appendRules?: string[]
+  id: string
+  updateInterval: number
+  fixedOnly?: boolean
   sourceFormat?: string
   nodeCount: number
   userInfo?: SubscriptionInfo
@@ -156,7 +161,35 @@ export async function readUpdates(response: Response, report: (p: Progress) => v
   }
 }
 
+export interface TrafficSettings {
+  enabled: boolean
+  retentionDays: number
+  bytes: number
+  persistent: boolean
+}
+
+export interface TrafficRanking {
+  enabled: boolean
+  retentionDays: number
+  rows: { name: string; up: number; down: number }[]
+  page: number
+  pages: number
+  count: number
+  total: number
+  other: number
+  since: number
+}
+
 export const api = {
+  trafficSettings: () => request<TrafficSettings>('/api/settings/traffic'),
+  saveTraffic: (enabled: boolean, retentionDays: number) =>
+    request<TrafficSettings>('/api/settings/traffic', { method: 'PATCH', body: JSON.stringify({ enabled, retentionDays }) }),
+  clearTraffic: () => request<TrafficSettings>('/api/settings/traffic?confirm=clear', { method: 'DELETE' }),
+  trafficDetail: (by: string, detail: string, period: string, order: string, search: string, page: number) =>
+    request<Pick<TrafficRanking, 'rows' | 'page' | 'pages' | 'count'> & { up: number; down: number; linked: number }>(
+      '/api/system/ranking?' + new URLSearchParams({ by, detail, period, order, search, page: String(page) })),
+  ranking: (by: string, period: string, page: number) =>
+    request<TrafficRanking>('/api/system/ranking?' + new URLSearchParams({ by, period, page: String(page) })),
   // Auth
   authStatus: () => request<{ authRequired: boolean; authenticated: boolean; setup: boolean; username?: string }>('/api/auth/status'),
   authenticate: (setup: boolean, payload: { username: string; password: string; remember: boolean }) =>
@@ -187,24 +220,7 @@ export const api = {
   listProfiles: () => request<{ activeProfileId: string; profiles: Profile[] }>('/api/profiles'),
   previewContent: (content: string, options: Partial<Profile>) =>
     request<PreviewResult>('/api/profiles/preview', { method: 'POST', body: JSON.stringify({ content, ...options }) }),
-  createProfile: (payload: {
-    name: string
-    description?: string
-    type: 'remote' | 'local'
-    url?: string
-    rawContent?: string
-    useTemplate: boolean
-    template?: ProfileTemplate
-    prefix?: string
-    userAgent?: string
-    httpTimeout?: number
-    updateInterval?: number
-    useSystemProxy?: boolean
-    useCoreProxy?: boolean
-    allowInsecure?: boolean
-    autoUpdate?: boolean
-    activate?: boolean
-  }) =>
+  createProfile: (payload: ProfileInput & { activate?: boolean }) =>
     request<{ profile: Profile; activated: boolean; reloadOk: boolean; reloadError?: string; warnings?: string[] }>(
       '/api/profiles',
       { method: 'POST', body: JSON.stringify(payload) }
@@ -262,6 +278,7 @@ export const api = {
     ),
   patchMihomoConfig: (patch: Record<string, any>) =>
     request<void>('/api/mihomo/configs', { method: 'PATCH', body: JSON.stringify(patch) }),
+  runtimeMode: async () => (await request<{ mode: string }>('/api/mihomo/configs')).mode,
   getRules: () => request<{ rules: Array<{ type: string; payload: string; proxy: string }> }>('/api/mihomo/rules'),
   closeConnection: (id: string) => request<void>(`/api/mihomo/connections/${id}`, { method: 'DELETE' }),
   closeAllConnections: () => request<void>('/api/mihomo/connections', { method: 'DELETE' }),

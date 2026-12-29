@@ -18,7 +18,7 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.5.7"
+const AppVersion = "v1.6.0"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())
@@ -144,83 +144,84 @@ func (s *Server) handlePreviewContent(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+type profileFields struct {
+	Name           *string `json:"name"`
+	Description    *string `json:"description"`
+	Type           *string `json:"type"`
+	URL            *string `json:"url"`
+	RawContent     *string `json:"rawContent"`
+	UseTemplate    *bool   `json:"useTemplate"`
+	Template       *string `json:"template"`
+	Prefix         *string `json:"prefix"`
+	UserAgent      *string `json:"userAgent"`
+	HTTPTimeout    *int    `json:"httpTimeout"`
+	UpdateInterval *int    `json:"updateInterval"`
+	UseSystemProxy *bool   `json:"useSystemProxy"`
+	UseCoreProxy   *bool   `json:"useCoreProxy"`
+	AllowInsecure  *bool   `json:"allowInsecure"`
+	AutoUpdate     *bool   `json:"autoUpdate"`
+}
+
+func assignIfPresent[T any](dest *T, input *T) {
+	if input != nil {
+		*dest = *input
+	}
+}
+
+func (f profileFields) apply(p *store.Profile) {
+	if f.Name != nil && strings.TrimSpace(*f.Name) != "" {
+		p.Name = strings.TrimSpace(*f.Name)
+	}
+	if f.Template != nil && strings.TrimSpace(*f.Template) != "" {
+		p.Template = strings.TrimSpace(*f.Template)
+	}
+	if f.Type != nil && (*f.Type == "remote" || *f.Type == "local") {
+		p.Type = *f.Type
+	}
+	trim := func(dst *string, src *string) {
+		if src != nil {
+			*dst = strings.TrimSpace(*src)
+		}
+	}
+	trim(&p.Description, f.Description)
+	trim(&p.URL, f.URL)
+	trim(&p.Prefix, f.Prefix)
+	trim(&p.UserAgent, f.UserAgent)
+	assignIfPresent(&p.UseTemplate, f.UseTemplate)
+	assignIfPresent(&p.HTTPTimeout, f.HTTPTimeout)
+	assignIfPresent(&p.UpdateInterval, f.UpdateInterval)
+	assignIfPresent(&p.UseSystemProxy, f.UseSystemProxy)
+	assignIfPresent(&p.UseCoreProxy, f.UseCoreProxy)
+	assignIfPresent(&p.AllowInsecure, f.AllowInsecure)
+	assignIfPresent(&p.AutoUpdate, f.AutoUpdate)
+}
+
 func (s *Server) handleCreateProfile(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Name           string `json:"name"`
-		Description    string `json:"description"`
-		Type           string `json:"type"` // "remote" | "local"
-		URL            string `json:"url"`
-		RawContent     string `json:"rawContent"`
-		UseTemplate    *bool  `json:"useTemplate"`
-		Template       string `json:"template"`
-		Prefix         string `json:"prefix"`
-		UserAgent      string `json:"userAgent"`
-		HTTPTimeout    int    `json:"httpTimeout"`
-		UpdateInterval *int   `json:"updateInterval"`
-		UseSystemProxy bool   `json:"useSystemProxy"`
-		UseCoreProxy   bool   `json:"useCoreProxy"`
-		AllowInsecure  bool   `json:"allowInsecure"`
-		AutoUpdate     *bool  `json:"autoUpdate"`
-		Activate       bool   `json:"activate"`
+		profileFields
+		Activate bool `json:"activate"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误"})
 		return
 	}
-	req.Name = strings.TrimSpace(req.Name)
-	if req.Name == "" {
-		req.Name = "未命名配置"
-	}
-	if req.Type != "remote" && req.Type != "local" {
-		if strings.TrimSpace(req.URL) != "" {
-			req.Type = "remote"
-		} else {
-			req.Type = "local"
+	now := time.Now()
+	p := store.Profile{ID: randomHex(8), Name: "未命名配置", UseTemplate: true,
+		Template: store.TemplateACL4SSR, LastStatus: "idle", CreatedAt: now}
+	req.apply(&p)
+	assignIfPresent(&p.RawContent, req.RawContent)
+	if p.Type == "" {
+		p.Type = "local"
+		if p.URL != "" {
+			p.Type = "remote"
 		}
 	}
-
-	// New profiles default to the local template unless explicitly disabled.
-	useTpl := true
-	if req.UseTemplate != nil {
-		useTpl = *req.UseTemplate
+	if req.UpdateInterval == nil && p.Type == "remote" {
+		p.UpdateInterval = 1440
 	}
-	tpl := strings.TrimSpace(req.Template)
-	if tpl == "" {
-		tpl = store.TemplateACL4SSR
+	if req.AutoUpdate == nil {
+		p.AutoUpdate = p.Type == "remote" && p.UpdateInterval > 0
 	}
-	updateInterval := 0
-	if req.UpdateInterval != nil {
-		updateInterval = *req.UpdateInterval
-	} else if req.Type == "remote" {
-		updateInterval = 1440
-	}
-	autoUpdate := req.Type == "remote" && updateInterval > 0
-	if req.AutoUpdate != nil {
-		autoUpdate = *req.AutoUpdate
-	}
-
-	now := time.Now()
-	p := store.Profile{
-		ID:             randomHex(8),
-		Name:           req.Name,
-		Description:    strings.TrimSpace(req.Description),
-		Type:           req.Type,
-		URL:            strings.TrimSpace(req.URL),
-		UseTemplate:    useTpl,
-		Template:       tpl,
-		Prefix:         strings.TrimSpace(req.Prefix),
-		UserAgent:      strings.TrimSpace(req.UserAgent),
-		HTTPTimeout:    req.HTTPTimeout,
-		UpdateInterval: updateInterval,
-		UseSystemProxy: req.UseSystemProxy,
-		UseCoreProxy:   req.UseCoreProxy,
-		AllowInsecure:  req.AllowInsecure,
-		AutoUpdate:     autoUpdate,
-		RawContent:     req.RawContent,
-		LastStatus:     "idle",
-		CreatedAt:      now,
-	}
-
 	var warnings []string
 	if p.Type == "remote" {
 		if p.URL == "" {
@@ -276,26 +277,12 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Name           *string   `json:"name"`
-		Description    *string   `json:"description"`
-		Type           *string   `json:"type"`
-		URL            *string   `json:"url"`
-		EditedFile     *string   `json:"editedFile"`
-		RuleRevision   string    `json:"ruleRevision"`
-		FileRevision   string    `json:"fileRevision"`
-		PrependRules   *[]string `json:"prependRules"`
-		AppendRules    *[]string `json:"appendRules"`
-		RawContent     *string   `json:"rawContent"`
-		UseTemplate    *bool     `json:"useTemplate"`
-		Template       *string   `json:"template"`
-		Prefix         *string   `json:"prefix"`
-		UserAgent      *string   `json:"userAgent"`
-		HTTPTimeout    *int      `json:"httpTimeout"`
-		UpdateInterval *int      `json:"updateInterval"`
-		UseSystemProxy *bool     `json:"useSystemProxy"`
-		UseCoreProxy   *bool     `json:"useCoreProxy"`
-		AllowInsecure  *bool     `json:"allowInsecure"`
-		AutoUpdate     *bool     `json:"autoUpdate"`
+		profileFields
+		EditedFile   *string   `json:"editedFile"`
+		RuleRevision string    `json:"ruleRevision"`
+		FileRevision string    `json:"fileRevision"`
+		PrependRules *[]string `json:"prependRules"`
+		AppendRules  *[]string `json:"appendRules"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "请求格式错误"})
@@ -314,56 +301,10 @@ func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.PrependRules != nil {
-		existing.PrependRules = *req.PrependRules
-	}
-	if req.AppendRules != nil {
-		existing.AppendRules = *req.AppendRules
-	}
-	if req.Name != nil && strings.TrimSpace(*req.Name) != "" {
-		existing.Name = strings.TrimSpace(*req.Name)
-	}
-	if req.Description != nil {
-		existing.Description = strings.TrimSpace(*req.Description)
-	}
-	if req.Type != nil && (*req.Type == "remote" || *req.Type == "local") {
-		existing.Type = *req.Type
-	}
-	oldURL := existing.URL
-	if req.URL != nil {
-		existing.URL = strings.TrimSpace(*req.URL)
-	}
-	if req.UseTemplate != nil {
-		existing.UseTemplate = *req.UseTemplate
-	}
-	if req.Template != nil && strings.TrimSpace(*req.Template) != "" {
-		existing.Template = strings.TrimSpace(*req.Template)
-	}
-	if req.Prefix != nil {
-		existing.Prefix = strings.TrimSpace(*req.Prefix)
-	}
-	if req.UserAgent != nil {
-		existing.UserAgent = strings.TrimSpace(*req.UserAgent)
-	}
-	if req.HTTPTimeout != nil {
-		existing.HTTPTimeout = *req.HTTPTimeout
-	}
-	if req.UpdateInterval != nil {
-		existing.UpdateInterval = *req.UpdateInterval
-	}
-	if req.UseSystemProxy != nil {
-		existing.UseSystemProxy = *req.UseSystemProxy
-	}
-	if req.UseCoreProxy != nil {
-		existing.UseCoreProxy = *req.UseCoreProxy
-	}
-	if req.AllowInsecure != nil {
-		existing.AllowInsecure = *req.AllowInsecure
-	}
-	if req.AutoUpdate != nil {
-		existing.AutoUpdate = *req.AutoUpdate
-	}
-	if existing.Type == "remote" && req.URL != nil && existing.URL != oldURL {
+	assignIfPresent(&existing.PrependRules, req.PrependRules)
+	assignIfPresent(&existing.AppendRules, req.AppendRules)
+	req.apply(&existing)
+	if existing.Type == "remote" && req.URL != nil && existing.URL != before.URL {
 		if _, err := s.fetchRemoteProfile(r.Context(), &existing); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 			return

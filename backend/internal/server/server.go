@@ -19,6 +19,7 @@ import (
 
 type Server struct {
 	history       history
+	ranking       ranking
 	releases      releases
 	probes        chan struct{}
 	maintenanceMu sync.Mutex
@@ -88,6 +89,10 @@ func (s *Server) registerRoutes() {
 	}
 
 	// System
+	for _, method := range []string{"GET", "PATCH", "DELETE"} {
+		s.mux.HandleFunc(method+" /api/settings/traffic", s.requireAuth(s.handleTrafficSettings))
+	}
+	s.mux.HandleFunc("GET /api/system/ranking", s.requireAuth(s.handleRanking))
 	s.mux.HandleFunc("GET /api/system/history", s.requireAuth(s.handleHistory))
 	s.mux.HandleFunc("POST /api/system/probe/{site}", s.requireAuth(s.handleProbe))
 	s.mux.HandleFunc("GET /api/system/status", s.requireAuth(s.handleSystemStatus))

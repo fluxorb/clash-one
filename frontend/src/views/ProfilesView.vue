@@ -60,8 +60,7 @@ const previewing = ref(false)
 const previewResult = ref<PreviewResult | null>(null)
 const showAdvanced = ref(false)
 const nameInputRef = ref<HTMLInputElement | null>(null)
-const urlInputRef = ref<HTMLTextAreaElement | null>(null)
-const rawContentInputRef = ref<HTMLTextAreaElement | null>(null)
+const sourceInput = ref<HTMLTextAreaElement | null>(null)
 const formErrors = reactive({
   name: '',
   url: '',
@@ -75,24 +74,19 @@ function clearFormErrors() {
   formErrors.rawContent = ''
 }
 
-const form = reactive({
-  name: '',
-  description: '',
-  type: 'remote' as 'remote' | 'local',
-  url: '',
-  rawContent: '',
-  useTemplate: true,
-  template: 'acl4ssr' as ProfileTemplate,
-  prefix: '',
-  userAgent: '',
-  httpTimeout: 25,
-  updateInterval: 1440,
-  useSystemProxy: false,
-  useCoreProxy: false,
-  allowInsecure: false,
-  autoUpdate: true,
-  activate: true,
-})
+function profileForm(type: Profile['type'], p?: Profile) {
+  const interval = p?.updateInterval ?? (type === 'remote' ? 1440 : 0)
+  return {
+    type, name: p?.name ?? '', description: p?.description || '',
+    url: p?.url || '', rawContent: p?.rawContent || '',
+    useTemplate: p?.useTemplate ?? true, template: p?.template || 'acl4ssr' as ProfileTemplate,
+    prefix: p?.prefix || '', userAgent: p?.userAgent || '', httpTimeout: p?.httpTimeout || 25,
+    updateInterval: interval, autoUpdate: (p?.autoUpdate ?? true) && interval > 0,
+    useSystemProxy: !!p?.useSystemProxy, useCoreProxy: !!p?.useCoreProxy,
+    allowInsecure: !!p?.allowInsecure, activate: !p,
+  }
+}
+const form = reactive(profileForm('remote'))
 
 const links = computed(() => form.type !== 'remote' ? [] : form.url
   .split(/\r?\n|\|(?=\s*(?:sub:|proxy:)?[a-z][\w+.-]*:\/\/)/i)
@@ -103,7 +97,14 @@ const aggregate = computed(() => fixedOnly.value || links.value.length > 1)
 const scheduled = computed(() => form.type === 'remote' && !fixedOnly.value && form.autoUpdate && Number(form.updateInterval) > 0)
 const canRefresh = (p: Profile) => p.type === 'remote' && !p.fixedOnly
 const templateEnabled = computed(() => aggregate.value || form.useTemplate)
-const previewInput = computed(() => form.type === 'remote' ? form.url : form.rawContent)
+const sourceKey = computed(() => form.type === 'remote' ? 'url' : 'rawContent')
+const sourceLabel = computed(() => form.type === 'remote' ? '订阅地址' : '节点链接')
+const previewInput = computed(() => form[sourceKey.value])
+const networkOptions = {
+  useSystemProxy: '使用系统代理更新',
+  useCoreProxy: '使用内核代理更新',
+  allowInsecure: '允许无效证书（危险）',
+}
 const previewOptions = computed(() => ({
   type: form.type, prefix: form.prefix, userAgent: form.userAgent,
   httpTimeout: Number(form.httpTimeout) || 0, useSystemProxy: form.useSystemProxy,
@@ -112,16 +113,18 @@ const previewOptions = computed(() => ({
 watch([previewInput, previewOptions], () => { previewResult.value = null })
 
 // Right-click context menu
-const contextMenu = reactive<{
-  open: boolean
-  x: number
-  y: number
-  profile: Profile | null
-}>({
-  open: false,
-  x: 0,
-  y: 0,
-  profile: null,
+const contextMenu = reactive({ open: false, x: 0, y: 0, profile: null as Profile | null })
+const menuActions = computed(() => {
+  const p = contextMenu.profile
+  if (!p) return []
+  return [
+    { label: '使用此配置', icon: Play, run: handleActivate, hidden: p.id === activeId.value },
+    { label: '编辑配置', icon: Pencil, run: openEdit },
+    { label: '编辑文件', icon: FileCode2, run: openFileEditor },
+    { label: '编辑规则', icon: SlidersHorizontal, run: openRules },
+    { label: '查看最终 YAML', icon: Code2, run: handleViewYaml },
+    { label: '更新订阅', icon: RefreshCw, run: handleRefresh, hidden: !canRefresh(p) },
+  ].filter(action => !action.hidden)
 })
 
 // Edit raw file modal (right-click "编辑文件")
@@ -151,24 +154,9 @@ async function loadProfiles() {
   }
 }
 
-function openCreate(type: 'remote' | 'local') {
-  editingId.value = null
-  form.name = ''
-  form.description = ''
-  form.type = type
-  form.url = ''
-  form.rawContent = ''
-  form.useTemplate = true
-  form.template = 'acl4ssr'
-  form.prefix = ''
-  form.userAgent = ''
-  form.httpTimeout = 25
-  form.updateInterval = type === 'remote' ? 1440 : 0
-  form.useSystemProxy = false
-  form.useCoreProxy = false
-  form.allowInsecure = false
-  form.autoUpdate = type === 'remote'
-  form.activate = true
+function openCreate(type: Profile['type'], profile?: Profile) {
+  editingId.value = profile?.id ?? null
+  Object.assign(form, profileForm(type, profile))
   previewResult.value = null
   showAdvanced.value = false
   clearFormErrors()
@@ -196,27 +184,7 @@ function toggleAutoUpdate(enabled: boolean) {
 
 function openEdit(p: Profile) {
   closeContextMenu()
-  editingId.value = p.id
-  form.name = p.name
-  form.description = p.description || ''
-  form.type = p.type
-  form.url = p.url || ''
-  form.rawContent = p.rawContent || ''
-  form.useTemplate = p.useTemplate
-  form.template = p.template || 'acl4ssr'
-  form.prefix = p.prefix || ''
-  form.userAgent = p.userAgent || ''
-  form.httpTimeout = p.httpTimeout || 25
-  form.updateInterval = p.updateInterval ?? (p.type === 'remote' ? 1440 : 0)
-  form.useSystemProxy = !!p.useSystemProxy
-  form.useCoreProxy = !!p.useCoreProxy
-  form.allowInsecure = !!p.allowInsecure
-  form.autoUpdate = (p.autoUpdate ?? true) && form.updateInterval > 0
-  form.activate = false
-  previewResult.value = null
-  showAdvanced.value = false
-  clearFormErrors()
-  modalOpen.value = true
+  openCreate(p.type, p)
 }
 
 const RuleEditor = defineAsyncComponent(() => import('@/components/RuleEditor.vue'))
@@ -314,10 +282,10 @@ async function handlePreview() {
   if (!input.trim()) {
     if (form.type === 'local') {
       formErrors.rawContent = '请粘贴节点链接'
-      rawContentInputRef.value?.focus()
+      sourceInput.value?.focus()
     } else {
       formErrors.url = '请填写订阅地址或节点链接'
-      urlInputRef.value?.focus()
+      sourceInput.value?.focus()
     }
     return
   }
@@ -347,11 +315,11 @@ async function handleSubmit() {
   }
   if (form.type === 'remote' && !form.url.trim()) {
     formErrors.url = '请填写订阅地址或节点链接'
-    firstInvalid ||= urlInputRef.value
+    firstInvalid ||= sourceInput.value
   }
   if (form.type === 'local' && !editingId.value && !form.rawContent.trim()) {
     formErrors.rawContent = '请粘贴节点链接'
-    firstInvalid ||= rawContentInputRef.value
+    firstInvalid ||= sourceInput.value
   }
   if (formErrors.name || formErrors.url || formErrors.rawContent) {
     firstInvalid?.focus()
@@ -359,27 +327,14 @@ async function handleSubmit() {
   }
   submitting.value = true
   try {
+    const payload = {
+      ...previewOptions.value, name: form.name, description: form.description,
+      useTemplate: templateEnabled.value, template: form.template,
+      updateInterval: Number(form.updateInterval) || 0, autoUpdate: scheduled.value,
+      url: form.type === 'remote' ? form.url : undefined,
+      rawContent: form.type === 'local' && (!editingId.value || form.rawContent.trim()) ? form.rawContent : undefined,
+    }
     if (editingId.value) {
-      const payload: Partial<Profile> = {
-        name: form.name,
-        description: form.description,
-        type: form.type,
-        useTemplate: templateEnabled.value,
-        template: form.template,
-        prefix: form.prefix,
-        userAgent: form.userAgent,
-        httpTimeout: Number(form.httpTimeout) || 0,
-        updateInterval: Number(form.updateInterval) || 0,
-        useSystemProxy: form.useSystemProxy,
-        useCoreProxy: form.useCoreProxy,
-        allowInsecure: form.allowInsecure,
-        autoUpdate: scheduled.value,
-      }
-      if (form.type === 'remote') {
-        payload.url = form.url
-      } else if (form.rawContent.trim()) {
-        payload.rawContent = form.rawContent
-      }
       const previous = profiles.value.find(p => p.id === editingId.value)
       if (previous?.fileOverrides && (previous.useTemplate !== payload.useTemplate || previous.template !== payload.template)
         && !confirm('切换模板将清除文件中自定义的分组和规则，确定继续吗？')) return
@@ -390,24 +345,7 @@ async function handleSubmit() {
         toast.success('配置已更新并生效')
       }
     } else {
-      const res = await api.createProfile({
-        name: form.name,
-        description: form.description,
-        type: form.type,
-        url: form.type === 'remote' ? form.url : undefined,
-        rawContent: form.type === 'local' ? form.rawContent : undefined,
-        useTemplate: templateEnabled.value,
-        template: form.template,
-        prefix: form.prefix,
-        userAgent: form.userAgent,
-        httpTimeout: Number(form.httpTimeout) || 0,
-        updateInterval: Number(form.updateInterval) || 0,
-        useSystemProxy: form.useSystemProxy,
-        useCoreProxy: form.useCoreProxy,
-        allowInsecure: form.allowInsecure,
-        autoUpdate: scheduled.value,
-        activate: form.activate,
-      })
+      const res = await api.createProfile({ ...payload, activate: form.activate })
       const desc = `识别格式: ${formatLabel(res.profile.sourceFormat)} · 共 ${res.profile.nodeCount} 个节点`
       if (res.activated && !res.reloadOk) {
         toast.warning(`已导入「${res.profile.name}」，但内核重载未完成`, { description: res.reloadError || desc })
@@ -758,55 +696,11 @@ onBeforeUnmount(() => {
         class="fixed z-50 w-48 rounded-lg border border-border bg-popover p-1.5 text-popover-foreground shadow-lg"
         @click.stop
       >
-        <button
-          v-if="contextMenu.profile.id !== activeId"
-          type="button"
+        <button v-for="action in menuActions" :key="action.label" type="button"
           class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-          @click="handleActivate(contextMenu.profile)"
-        >
-          <Play class="h-4 w-4" />
-          使用此配置
-        </button>
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-          @click="openEdit(contextMenu.profile)"
-        >
-          <Pencil class="h-4 w-4" />
-          编辑配置
-        </button>
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-          @click="openFileEditor(contextMenu.profile)"
-        >
-          <FileCode2 class="h-4 w-4" />
-          编辑文件
-        </button>
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-          @click="openRules(contextMenu.profile)"
-        >
-          <SlidersHorizontal class="h-4 w-4" />
-          编辑规则
-        </button>
-        <button
-          type="button"
-          class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-          @click="handleViewYaml(contextMenu.profile)"
-        >
-          <Code2 class="h-4 w-4" />
-          查看最终 YAML
-        </button>
-        <button
-          v-if="canRefresh(contextMenu.profile)"
-          type="button"
-          class="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-sm hover:bg-accent hover:text-accent-foreground cursor-pointer"
-          @click="handleRefresh(contextMenu.profile)"
-        >
-          <RefreshCw class="h-4 w-4" />
-          更新订阅
+          @click="action.run(contextMenu.profile)">
+          <component :is="action.icon" class="h-4 w-4" />
+          {{ action.label }}
         </button>
         <div class="my-1 h-px bg-border" />
         <button
@@ -863,47 +757,17 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-        <!-- Remote URL -->
-        <div v-if="form.type === 'remote'" class="space-y-1">
-          <label class="text-xs font-medium text-muted-foreground">订阅地址</label>
-          <textarea
-            ref="urlInputRef"
-            v-model="form.url"
-            rows="5"
-            placeholder="请粘贴订阅地址，每行一个或使用 | 分隔"
-            :aria-invalid="!!formErrors.url"
-            :class="cn(
-              'w-full rounded-lg border bg-background px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 resize-y',
-              formErrors.url
-                ? 'border-destructive ring-2 ring-destructive/20 focus:ring-destructive/40'
-                : 'border-input focus:ring-ring'
-            )"
-            @input="formErrors.url = ''"
-          />
-          <p v-if="formErrors.url" class="text-xs text-destructive">{{ formErrors.url }}</p>
-          <p v-else class="text-xs text-muted-foreground">{{ fixedOnly ? '仅包含固定节点，无需更新' : '支持多订阅聚合，可混合添加节点链接' }}</p>
-        </div>
-
-        <!-- Local raw content -->
-        <div v-else class="space-y-2">
-          <div class="flex items-center justify-between">
-            <label class="text-xs font-medium text-muted-foreground">节点链接</label>
-          </div>
-          <textarea
-            ref="rawContentInputRef"
-            v-model="form.rawContent"
-            rows="5"
-            placeholder="请粘贴节点链接，每行一个或使用 | 分隔"
-            :aria-invalid="!!formErrors.rawContent"
-            :class="cn(
-              'w-full rounded-lg border bg-background p-3 text-xs font-mono focus:outline-none focus:ring-2',
-              formErrors.rawContent
-                ? 'border-destructive ring-2 ring-destructive/20 focus:ring-destructive/40'
-                : 'border-input focus:ring-ring'
-            )"
-            @input="formErrors.rawContent = ''"
-          />
-          <p v-if="formErrors.rawContent" class="text-xs text-destructive">{{ formErrors.rawContent }}</p>
+        <div :class="form.type === 'remote' ? 'space-y-1' : 'space-y-2'">
+          <label for="profile-source" class="text-xs font-medium text-muted-foreground">{{ sourceLabel }}</label>
+          <textarea id="profile-source" :key="sourceKey" ref="sourceInput" v-model="form[sourceKey]" rows="5"
+            :placeholder="'请粘贴' + sourceLabel + '，每行一个或使用 | 分隔'"
+            :aria-invalid="!!formErrors[sourceKey]"
+            :class="cn('w-full rounded-lg border bg-background font-mono focus:outline-none focus:ring-2',
+              form.type === 'remote' ? 'px-3 py-2 text-sm resize-y' : 'p-3 text-xs',
+              formErrors[sourceKey] ? 'border-destructive ring-2 ring-destructive/20 focus:ring-destructive/40' : 'border-input focus:ring-ring')"
+            @input="formErrors[sourceKey] = ''" />
+          <p v-if="formErrors[sourceKey]" class="text-xs text-destructive">{{ formErrors[sourceKey] }}</p>
+          <p v-else-if="form.type === 'remote'" class="text-xs text-muted-foreground">{{ fixedOnly ? '仅包含固定节点，无需更新' : '支持多订阅聚合，可混合添加节点链接' }}</p>
           <p v-else class="text-xs text-muted-foreground">支持 VLESS、VMess、Trojan、SS、Hysteria2、TUIC、SOCKS5、HTTP(S)</p>
         </div>
         <div class="space-y-2">
@@ -1047,17 +911,9 @@ onBeforeUnmount(() => {
 
             <!-- Network settings -->
             <div v-if="form.type === 'remote' && !fixedOnly" class="grid gap-x-5 gap-y-2.5 sm:grid-cols-2 pt-1">
-              <div class="flex items-center justify-between">
-                <span class="text-xs">使用系统代理更新</span>
-                <Switch v-model="form.useSystemProxy" />
-              </div>
-              <div class="flex items-center justify-between">
-                <span class="text-xs">使用内核代理更新</span>
-                <Switch v-model="form.useCoreProxy" />
-              </div>
-              <div class="flex items-center justify-between">
-                <span class="text-xs">允许无效证书（危险）</span>
-                <Switch v-model="form.allowInsecure" />
+              <div v-for="(label, key) in networkOptions" :key="key" class="flex items-center justify-between">
+                <span class="text-xs">{{ label }}</span>
+                <Switch v-model="form[key]" :aria-label="label" />
               </div>
             </div>
           </div>

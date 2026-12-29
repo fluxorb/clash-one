@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { toast } from '@/lib/toast'
-import { ArrowDownNarrowWide, Check, ChevronDown, ChevronRight, EyeOff, Gauge, RefreshCw, Search, Wifi, X } from 'lucide-vue-next'
+import { ArrowDownNarrowWide, Check, ChevronDown, ChevronRight, EyeOff, Gauge, RefreshCw, Search, Wifi } from 'lucide-vue-next'
+import SearchField from '@/components/ui/SearchField.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
+import { isDirect } from '@/lib/monitor'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -92,13 +94,61 @@ async function selectNode(groupName: string, nodeName: string) {
   }
 }
 
+let disposed = false
+onUnmounted(() => { disposed = true })
+
+const directUrl = 'https://www.baidu.com/'
+const proxyUrl = 'https://www.gstatic.com/generate_204'
+function target(name: string) {
+  return isDirect(name, proxiesMap.value) ? directUrl : proxyUrl
+}
+
+async function measure(name: string) {
+  const item = proxiesMap.value[name]
+  const url = target(name)
+  let delay: number
+  try {
+    delay = (await api.testProxyDelay(name, url)).delay
+  } catch (error) {
+    if (!(error instanceof Error && /timeout|timed out|deadline exceeded|超时/i.test(error.message))) throw error
+    delay = 0
+  }
+  if (item) {
+    item.extra ??= {}
+    item.extra[url] = { history: [{ delay }] }
+    item.history = [{ delay }]
+  }
+  return delay
+}
+
 async function testGroup(groupName: string) {
   testingGroup[groupName] = true
   try {
-    const res = await api.testGroupDelay(groupName)
-    await loadProxies()
-    const okCount = Object.values(res || {}).filter((d) => d > 0).length
-    toast.success(`分组「${groupName}」测速完成（${okCount} 个节点可用）`)
+    const names: string[] = proxiesMap.value[groupName]?.all || []
+    const targets = new Set(names.map(target))
+    let okCount = 0
+    let failures = 0
+    if (targets.size === 1) {
+      const res = await api.testGroupDelay(groupName, target(names[0]))
+      await loadProxies()
+      okCount = Object.values(res || {}).filter(d => d > 0).length
+    } else {
+      // 混合分组不能共用一个探测地址，限制并发以免压满控制接口。
+      let cursor = 0
+      async function worker() {
+        while (!disposed && cursor < names.length) {
+          const name = names[cursor++]
+          if (proxiesMap.value[name]?.type === 'Reject') continue
+          try {
+            if (await measure(name) > 0) okCount++
+          } catch { failures++ }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(names.length, 8) }, worker))
+    }
+    if (disposed) return
+    if (failures) toast.error(`测速完成，${okCount} 个可用，${failures} 个请求失败`)
+    else toast.success(`分组「${groupName}」测速完成（${okCount} 个节点可用）`)
   } catch (e: any) {
     toast.error(`分组「${groupName}」测速失败`, { description: e.message })
   } finally {
@@ -109,17 +159,9 @@ async function testGroup(groupName: string) {
 async function testSingle(nodeName: string) {
   testingNode[nodeName] = true
   try {
-    const res = await api.testProxyDelay(nodeName)
-    if (proxiesMap.value[nodeName]) {
-      proxiesMap.value[nodeName].history = [{ delay: res.delay }]
-    }
-  } catch (error) {
-    // A failed request to the panel is not evidence of a node timeout.
-    if (error instanceof Error && /timeout|timed out|deadline exceeded|超时/i.test(error.message) && proxiesMap.value[nodeName]) {
-      proxiesMap.value[nodeName].history = [{ delay: 0 }]
-    } else {
-      toast.error('节点测速失败，请重试')
-    }
+    await measure(nodeName)
+  } catch {
+    toast.error('节点测速失败，请重试')
   } finally {
     testingNode[nodeName] = false
   }
@@ -127,8 +169,9 @@ async function testSingle(nodeName: string) {
 
 function getDelay(nodeName: string): number | null {
   const item = proxiesMap.value[nodeName]
-  if (!item?.history?.length) return null
-  return item.history[item.history.length - 1].delay ?? null
+  const url = target(nodeName)
+  const history = item?.extra?.[url]?.history ?? (url === proxyUrl && !item?.extra?.[directUrl] ? item?.history : null)
+  return history?.at(-1)?.delay ?? null
 }
 
 function delayClass(delay: number | null) {
@@ -192,24 +235,7 @@ onMounted(loadProxies)
         </div>
 
         <!-- Search -->
-        <div class="relative min-w-0">
-          <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <input
-            v-model="search"
-            type="text"
-            placeholder="搜索节点..."
-            class="h-8 w-44 max-md:h-10 max-md:w-full max-md:min-w-0 rounded-lg border border-input bg-background pl-8 pr-7 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-          />
-          <button
-            v-if="search"
-            type="button"
-            aria-label="清空搜索"
-            @click="search = ''"
-            class="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-          >
-            <X class="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <SearchField v-model="search" class="min-w-0" placeholder="搜索节点..." />
 
         <Button variant="outline" size="sm" title="按延迟排序" aria-label="按延迟排序" :aria-pressed="sortDelay"
           class="max-md:h-10 max-md:px-2 md:max-2xl:size-8 md:max-2xl:p-0 aria-pressed:border-primary/40 aria-pressed:bg-primary/10 aria-pressed:text-primary dark:aria-pressed:text-blue-400"
@@ -307,6 +333,7 @@ onMounted(loadProxies)
               <button
                 type="button"
                 @click.stop="testSingle(nodeName)"
+                :title="'测速目标 ' + target(nodeName)"
                 :class="cn('md:-mr-1.5 shrink-0 max-md:min-h-9 max-md:min-w-12 rounded px-1.5 py-0.5 font-mono font-medium tabular-nums transition-colors hover:bg-muted cursor-pointer', delayClass(getDelay(nodeName)))"
               >
                 <span v-if="testingNode[nodeName]">测速中...</span>

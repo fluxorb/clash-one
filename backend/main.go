@@ -74,6 +74,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go srv.ScheduleGeo(ctx)
+	srv.StartTraffic(ctx, dataDir)
 	go srv.Collect(ctx)
 	go srv.CheckUpdates(ctx, started)
 	go func() {
@@ -120,5 +121,6 @@ func main() {
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 	_ = httpServer.Shutdown(shutdownCtx)
+	srv.CloseTraffic()
 	mgr.Stop()
 }

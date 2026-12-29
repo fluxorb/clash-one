@@ -1,41 +1,32 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { toast } from '@/lib/toast'
-import { Search, Trash2, X } from 'lucide-vue-next'
+import { Trash2, X } from 'lucide-vue-next'
+import SearchField from '@/components/ui/SearchField.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import Badge from '@/components/ui/Badge.vue'
-import { api, wsUrl } from '@/lib/api'
+import { api } from '@/lib/api'
 import { formatBytes } from '@/lib/utils'
 
-const connections = ref<any[]>([])
-const downloadTotal = ref(0)
-const uploadTotal = ref(0)
-const search = ref('')
-let ws: WebSocket | null = null
+import LevelSelect from '@/components/LevelSelect.vue'
+import { snapshot, downloadTotal, uploadTotal, startConnections, clearClosed, connectionStatus, logStatus } from '@/lib/live'
 
+const closed = ref(false)
+const search = ref('')
+const level = ref('all')
+const network = ref('all')
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase()
-  if (!q) return connections.value
-  return connections.value.filter((c) => {
-    const host = (c.metadata?.host || c.metadata?.destinationIP || '').toLowerCase()
-    const chain = (c.chains || []).join(' ').toLowerCase()
-    const rule = (c.rule || '').toLowerCase()
-    return host.includes(q) || chain.includes(q) || rule.includes(q)
+  const rows = closed.value ? snapshot.value.closed : snapshot.value.active
+  return rows.filter(c => {
+    const m = c.metadata
+    if (network.value !== 'all' && m.network.toLowerCase() !== network.value) return false
+    if (level.value !== 'all' && !c.levels?.includes(level.value)) return false
+    return !q || [m.host, m.destinationIP, m.destinationPort, m.sourceIP, m.process,
+      c.rule, c.rulePayload, ...(c.chains || [])].join(' ').toLowerCase().includes(q)
   })
 })
-
-function connect() {
-  ws = new WebSocket(wsUrl('/api/mihomo/connections'))
-  ws.onmessage = (ev) => {
-    try {
-      const data = JSON.parse(ev.data)
-      connections.value = data.connections || []
-      downloadTotal.value = data.downloadTotal || 0
-      uploadTotal.value = data.uploadTotal || 0
-    } catch {}
-  }
-}
 
 async function closeOne(id: string) {
   try {
@@ -54,63 +45,72 @@ async function closeAll() {
   }
 }
 
-onMounted(connect)
-onUnmounted(() => ws?.close())
+onMounted(startConnections)
 </script>
 
 <template>
   <div class="space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 class="text-2xl font-bold tracking-tight">活跃连接</h1>
+        <h1 class="text-2xl font-bold tracking-tight">连接</h1>
         <p class="text-sm text-muted-foreground tabular-nums mt-0.5">
-          共 {{ connections.length }} 条连接 · 累计上传 {{ formatBytes(uploadTotal) }} · 累计下载 {{ formatBytes(downloadTotal) }}
+          {{ connectionStatus }} · 匹配 {{ filtered.length }} 条 · 累计上传 {{ formatBytes(uploadTotal) }} · 累计下载 {{ formatBytes(downloadTotal) }}
         </p>
       </div>
       <div class="flex items-center gap-2 max-md:w-full">
-        <div class="relative max-md:min-w-0 max-md:flex-1">
-          <Search class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-          <input
-            v-model="search"
-            type="text"
-            placeholder="过滤域名 / 链路 / 规则..."
-            class="h-8 w-56 max-md:h-10 max-md:w-full rounded-lg border border-input bg-background pl-8 pr-7 text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-          />
-          <button v-if="search" type="button" aria-label="清空搜索" @click="search = ''"
-            class="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer">
-            <X class="h-3.5 w-3.5" />
-          </button>
-        </div>
-        <Button variant="destructive" size="sm" :disabled="connections.length === 0" @click="closeAll">
+        <SearchField v-model="search" class="max-md:min-w-0 max-md:flex-1" placeholder="主机 / 来源 / 进程 / 规则" wide />
+        <Button v-if="closed" size="sm" variant="outline" :disabled="!snapshot.closed.length" @click="clearClosed">清空记录</Button>
+        <Button v-else variant="destructive" size="sm" :disabled="!snapshot.active.length" @click="closeAll">
           <Trash2 class="h-3.5 w-3.5" />
           断开全部
         </Button>
       </div>
     </div>
 
+    <div class="space-y-2">
+      <div class="flex flex-wrap gap-2 items-center">
+        <div class="inline-flex rounded-lg bg-muted p-1">
+          <Button size="sm" :variant="closed ? 'ghost' : 'default'" :aria-pressed="!closed" @click="closed = false">活跃 {{ snapshot.active.length }}</Button>
+          <Button size="sm" :variant="closed ? 'default' : 'ghost'" :aria-pressed="closed" @click="closed = true">已关闭 {{ snapshot.closed.length }}</Button>
+        </div>
+        <LevelSelect v-model="level" />
+        <select v-model="network" aria-label="网络协议" class="h-8 max-md:h-10 rounded-lg border border-input bg-background px-2 text-xs">
+          <option value="all">全部协议</option>
+          <option value="tcp">TCP</option>
+          <option value="udp">UDP</option>
+        </select>
+      </div>
+      <p class="text-xs text-muted-foreground">
+        <span v-if="closed">保留本次页面会话中观察到的最近 500 条关闭记录，时间为检测到关闭的时间。</span>
+        <span v-else>日志{{ logStatus }} · 级别按近期日志关联，未匹配的连接仅在 ALL 中显示。</span>
+      </p>
+    </div>
     <Card class="overflow-hidden max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:shadow-none">
       <div class="md:max-h-[70vh] md:overflow-auto">
         <table class="max-md:block w-full text-left text-xs">
           <thead class="max-md:sr-only sticky top-0 z-10 border-b border-border bg-muted/90 backdrop-blur-xs text-muted-foreground">
             <tr>
               <th class="px-4 py-2.5 font-medium">目标主机</th>
-              <th class="px-4 py-2.5 font-medium">类型</th>
+              <th class="px-4 py-2.5 font-medium">协议 / 日志级别</th>
               <th class="px-4 py-2.5 font-medium">命中规则</th>
               <th class="px-4 py-2.5 font-medium">代理链路</th>
               <th class="px-4 py-2.5 font-medium text-right">下载 / 上传</th>
-              <th class="px-3 py-2.5 w-10"></th>
+              <th class="px-3 py-2.5 font-medium text-right">{{ closed ? '关闭时间' : '下载 / 上传速度' }}</th>
+              <th v-if="!closed" class="px-3 py-2.5 w-10"></th>
             </tr>
           </thead>
           <tbody class="max-md:grid max-md:gap-2.5 md:divide-y divide-border">
             <tr v-if="filtered.length === 0">
-              <td colspan="6" class="px-4 py-10 text-center text-muted-foreground">暂无活跃连接</td>
+              <td :colspan="closed ? 6 : 7" class="px-4 py-10 text-center text-muted-foreground">{{ search || network !== 'all' || level !== 'all' ? '没有匹配的连接' : closed ? '暂无已关闭连接' : '暂无活跃连接' }}</td>
             </tr>
             <tr v-for="c in filtered" :key="c.id" class="connection md:hover:bg-muted/30 transition-colors">
               <td class="px-4 py-2.5 font-mono max-w-[260px] truncate" :title="c.metadata?.host || c.metadata?.destinationIP">
                 {{ c.metadata?.host || c.metadata?.destinationIP }}:{{ c.metadata?.destinationPort }}
+                <div class="text-muted-foreground text-[11px] truncate">{{ c.metadata.process || c.metadata.sourceIP }}</div>
               </td>
               <td class="px-4 py-2.5">
                 <Badge variant="secondary">{{ c.metadata?.network?.toUpperCase() }}</Badge>
+                <div class="mt-1 text-[10px] uppercase text-muted-foreground">{{ c.levels?.join(' · ') || '—' }}</div>
               </td>
               <td class="px-4 py-2.5 max-w-[180px] truncate text-muted-foreground" :title="c.rule + (c.rulePayload ? `(${c.rulePayload})` : '')">
                 <span class="md:hidden">规则 · </span>{{ c.rule }}{{ c.rulePayload ? `(${c.rulePayload})` : '' }}
@@ -121,7 +121,11 @@ onUnmounted(() => ws?.close())
               <td class="px-4 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                 <span class="md:hidden">↓ </span>{{ formatBytes(c.download) }} <span class="hidden md:inline">/</span><span class="md:hidden">　↑ </span>{{ formatBytes(c.upload) }}
               </td>
-              <td class="px-3 py-2.5 text-right">
+              <td class="px-3 py-2.5 text-right font-mono tabular-nums whitespace-nowrap">
+                <span v-if="c.closedAt"><span class="md:hidden">关闭于 </span>{{ new Date(c.closedAt).toLocaleTimeString('zh-CN') }}</span>
+                <span v-else>↓ {{ formatBytes(c.downRate) }}/s　↑ {{ formatBytes(c.upRate) }}/s</span>
+              </td>
+              <td v-if="!closed" class="px-3 py-2.5 text-right">
                 <button
                   type="button"
                   :aria-label="'断开连接 ' + (c.metadata?.host || c.metadata?.destinationIP)"
@@ -158,7 +162,9 @@ onUnmounted(() => ws?.close())
     text-align: left;
   }
   .connection td:first-child { font-size: .875rem; font-weight: 600; }
+  .connection td:nth-child(5) { grid-column: span 2; }
   .connection td:nth-child(3), .connection td:nth-child(4) { grid-column: span 2; }
-  .connection td:last-child { justify-self: end; margin: -.25rem; }
+  .connection td:nth-child(6) { min-width: 0; }
+  .connection td:nth-child(7) { justify-self: end; margin: -.25rem; }
 }
 </style>

@@ -8,6 +8,7 @@ import Card from '@/components/ui/Card.vue'
 import Button from '@/components/ui/Button.vue'
 import Trend from '@/components/Trend.vue'
 import ResourceUpdates from '@/components/ResourceUpdates.vue'
+import TrafficRanking from '@/components/TrafficRanking.vue'
 import NetworkChecks from '@/components/NetworkChecks.vue'
 
 const props = defineProps<{ status: SystemStatus }>()
@@ -185,6 +186,8 @@ const masked = computed(() => {
       </Card>
     </div>
 
+    <TrafficRanking />
+
     <div class="grid gap-4 lg:grid-cols-2">
       <Card class="flex min-w-0 flex-col gap-4 p-5">
         <div class="flex min-h-8 items-center justify-between gap-2">
@@ -193,36 +196,9 @@ const masked = computed(() => {
         <div v-if="!profile" class="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-muted/20 p-4 text-sm text-muted-foreground">
           暂无启用的配置
         </div>
-        <div v-else-if="!usage.length" class="flex flex-1 flex-col justify-between gap-3 rounded-lg border border-border bg-muted/40 p-4">
-          <p class="break-all text-base font-semibold text-foreground">{{ status.activeProfile }}</p>
-          <div class="flex items-center gap-2 text-sm font-medium tabular-nums text-foreground">
-            <History class="size-4 shrink-0 text-muted-foreground" />
-            <span>更新时间：{{ updatedAt }}</span>
-          </div>
-        </div>
-        <div v-else-if="usage.length === 1" class="flex flex-1 flex-col justify-between gap-4 rounded-lg border border-border bg-muted/40 p-4">
-          <div class="space-y-3">
-            <div class="break-all text-base font-semibold text-foreground">{{ usage[0].name }}</div>
-            <div v-if="usage[0].total" class="h-2 overflow-hidden rounded-full bg-background/80 dark:bg-background/50">
-              <div class="h-full rounded-full bg-primary transition-all" :style="{ width: Math.min(100, ((usage[0].upload || 0) + (usage[0].download || 0)) * 100 / usage[0].total) + '%' }" />
-            </div>
-          </div>
-          <div class="space-y-2.5 pt-1 text-sm font-medium tabular-nums text-foreground">
-            <div class="flex items-center gap-2">
-              <Gauge class="size-4 shrink-0 text-muted-foreground" />
-              <span>
-                已使用 / 总量：{{ formatBytes((usage[0].upload || 0) + (usage[0].download || 0)) }}
-                <template v-if="usage[0].total"> / {{ formatBytes(usage[0].total) }}</template>
-              </span>
-            </div>
-            <div class="flex items-center gap-2">
-              <History class="size-4 shrink-0 text-muted-foreground" />
-              <span>更新时间：{{ updatedAt }}</span>
-            </div>
-          </div>
-        </div>
         <div v-else class="flex flex-1 flex-col justify-between gap-3 rounded-lg border border-border bg-muted/40 p-4">
-          <div class="max-h-44 space-y-4 overflow-y-auto">
+          <p v-if="!usage.length" class="break-all text-base font-semibold text-foreground">{{ status.activeProfile }}</p>
+          <div v-else :class="usage.length > 1 ? 'max-h-44 space-y-4 overflow-y-auto' : ''">
             <div v-for="u in usage" :key="u.name" class="space-y-2.5">
               <div class="break-all text-base font-semibold text-foreground">{{ u.name }}</div>
               <div v-if="u.total" class="h-2 overflow-hidden rounded-full bg-background/80 dark:bg-background/50">
