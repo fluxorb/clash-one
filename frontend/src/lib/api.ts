@@ -45,6 +45,11 @@ export interface Profile extends ProfileInput {
 }
 
 export interface Settings {
+  proxyHostIP?: string
+  proxyAuthEnabled?: boolean
+  proxyUsername?: string
+  proxyPasswordSet?: boolean
+  legacyProxyAuth?: boolean
   directUpdates: boolean
   autoGeo: boolean
   geoDays: number
@@ -255,7 +260,13 @@ export const api = {
   saveUpdates: (prefs: Pick<Settings, 'directUpdates' | 'autoGeo' | 'geoDays' | 'geoTime'>) =>
     request<{ ok: boolean }>('/api/settings/updates', { method: 'PATCH', body: JSON.stringify(prefs) }),
   getSettings: () => request<Settings>('/api/settings'),
-  updateSettings: (settings: Settings) =>
+  saveProxyHost: (proxyHostIP: string, initialize = false) =>
+    request<{ proxyHostIP: string }>('/api/settings/proxy-host', {
+      method: 'PATCH', body: JSON.stringify({ proxyHostIP, initialize }),
+    }),
+  getSettingsEditor: () => request<Settings & { proxyPassword?: string }>('/api/settings?proxyDetails=1'),
+  newProxyPassword: () => request<{ password: string }>('/api/settings/proxy-password', { method: 'POST' }),
+  updateSettings: (settings: Settings & { proxyPassword?: string; takeOverProxyAuth?: boolean }) =>
     request<{ settings: Settings; reloadOk: boolean; reloadError?: string }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(settings),

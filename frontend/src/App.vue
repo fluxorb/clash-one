@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { isLanIPv4 } from '@/lib/proxyEnv'
 import { stopMonitoring } from '@/lib/live'
 import { Toaster } from 'vue-sonner'
 import { toast } from '@/lib/toast'
@@ -53,6 +54,14 @@ function toggleDark() {
 async function loadStatus(initial = false) {
   try {
     const next = await api.systemStatus()
+    if (initial && !next.settings.proxyHostIP && isLanIPv4(window.location.hostname)) {
+      try {
+        const saved = await api.saveProxyHost(window.location.hostname, true)
+        next.settings.proxyHostIP = saved.proxyHostIP
+      } catch {
+        toast.warning('宿主机 IP 自动保存失败，请在设置中手动保存')
+      }
+    }
     if (authenticated.value || initial) {
       status.value = next
       if (initial) activeTab.value = next.profileCount > 0 ? 'overview' : 'profiles'

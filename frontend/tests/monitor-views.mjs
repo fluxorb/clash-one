@@ -155,3 +155,84 @@ assert.equal(profiles.form.updateInterval, 0)
 assert.equal(profiles.form.name, '')
 assert.equal(profiles.form.useTemplate, true)
 console.log('订阅表单、编辑字段与右键菜单测试通过')
+
+{
+  const script = parse(read('components/ProxyAuth.vue')).descriptor.scriptSetup.content
+  const run = new Function('require', 'exports', 'defineProps', 'defineExpose', 'window',
+    transpile(script) + '\nreturn { toggle, password, username, changes, generate, dirty }')
+  const proxy = saved => run(key => imports[key] || {}, {}, () => ({ saved }), () => {}, { confirm: () => true })
+  let calls = 0
+  api.newProxyPassword = async () => ({ password: 'Example00' + ++calls })
+  const draft = proxy({})
+  draft.toggle(true)
+  await nextTick()
+  assert.equal(draft.username.value, 'clash')
+  assert.equal(draft.changes().proxyPassword.length, 10)
+  await draft.generate()
+  assert.equal(draft.password.value, 'Example002')
+  draft.password.value = 'short'
+  assert.equal(draft.changes(), null)
+  draft.password.value = 'Custom!123'
+  draft.username.value = 'nas'
+  assert.equal(draft.changes().proxyPassword, 'Custom!123')
+  const saved = proxy({ proxyAuthEnabled: true, proxyUsername: 'nas', proxyPasswordSet: true, proxyPassword: 'Custom!123' })
+  assert.equal(saved.password.value, 'Custom!123')
+  assert.equal(saved.dirty.value, false)
+  assert.deepEqual(saved.changes(), {})
+  saved.username.value = 'media'
+  assert.equal(saved.changes().proxyPassword, undefined)
+  saved.toggle(false)
+  assert.deepEqual(saved.changes(), { proxyAuthEnabled: false })
+  saved.toggle(true)
+  assert.equal(calls, 2)
+  console.log('代理认证预填、手动生成、自定义、保存后回显和关闭测试通过')
+}
+
+{
+  const env = {}
+  new Function('exports', transpile(read('lib/proxyEnv.ts')))(env)
+  imports['@/lib/proxyEnv'] = env
+  const browser = { location: { hostname: '' } }
+  const app = new Function('require', 'exports', 'window',
+    transpile(parse(read('App.vue')).descriptor.scriptSetup.content) + '\nreturn { loadStatus, status }')(
+      key => imports[key] || {}, {}, browser)
+  let savedIP = ''
+  const writes = []
+  api.systemStatus = async () => ({ settings: { proxyHostIP: savedIP } })
+  api.saveProxyHost = async (ip, initialize) => {
+    writes.push([ip, initialize])
+    savedIP = ip
+    return { proxyHostIP: ip }
+  }
+  const ips = ['192.168.10.100', '172.19.0.2']
+  for (const host of ['auth.localhost', '127.0.0.1', 'nas.example.org', '1.1.1.1', '172.32.0.1', '10.256.1.2', '192.168.0.1:80', '']) {
+    browser.location.hostname = host
+    await app.loadStatus(true)
+    assert.equal(writes.length, 0)
+    assert.equal(env.proxyEnvironment(host, { allowLan: true, mixedPort: 7890 }), '')
+  }
+  for (const ip of [...ips, '10.23.45.67', '172.16.0.1', '172.31.255.254']) {
+    browser.location.hostname = ip
+    assert.equal(env.isLanIPv4(ip), true)
+    await app.loadStatus(true)
+    assert.equal(app.status.value.settings.proxyHostIP, ips[0])
+  }
+  assert.deepEqual(writes, [[ips[0], true]])
+  api.getSettingsEditor = async () => ({ mixedPort: 7890, proxyHostIP: savedIP, allowLan: true })
+  const settings = setup('Settings', 'hostIp, load, save, proxyAuth, proxyEnvSnippet')
+  await settings.load()
+  settings.proxyAuth.value = { dirty: false, changes: () => ({}) }
+  settings.hostIp.value = ips[1]
+  await settings.save()
+  assert.deepEqual(writes[1], [ips[1], undefined])
+  assert.ok(settings.proxyEnvSnippet.value.includes(ips[1]))
+  const opts = { allowLan: true, mixedPort: 7890, proxyAuthEnabled: true, proxyUsername: 'nas', proxyPassword: 'demo@#:/%123' }
+  const lines = env.proxyEnvironment(ips[0], opts).split('\n')
+  for (const [i, name] of ['HTTPS_PROXY', 'HTTP_PROXY'].entries()) {
+    assert.equal(lines[i], name + '=http://nas:demo%40%23%3A%2F%25123@192.168.10.100:7890')
+  }
+  assert.equal(env.proxyEnvironment(ips[0], { ...opts, proxyPassword: '' }), '')
+  assert.equal(env.proxyEnvironment(ips[0], { ...opts, allowLan: false }), '')
+  assert.match(env.proxyEnvironment(ips[1], { ...opts, proxyAuthEnabled: false }), /^HTTPS_PROXY=http:\/\/172\.19\.0\.2:7890\n/)
+  console.log('宿主机地址首次自动保存、单独修改、跨域名保留、端口、凭据编码和免认证模板测试通过')
+}

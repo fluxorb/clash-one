@@ -39,6 +39,10 @@ func New(st *store.Store, mgr *mihomo.Manager, accounts *Accounts) *Server {
 	origDirector := rp.Director
 	rp.Director = func(req *http.Request) {
 		origDirector(req)
+		req.Header.Del("Proxy-Authorization")
+		if strings.HasPrefix(req.URL.Path, "/api/mihomo/configs") {
+			req.Header.Del("Accept-Encoding")
+		}
 		req.URL.Path = strings.TrimPrefix(req.URL.Path, "/api/mihomo")
 		if req.URL.Path == "" {
 			req.URL.Path = "/"
@@ -71,7 +75,7 @@ func New(st *store.Store, mgr *mihomo.Manager, accounts *Accounts) *Server {
 		if res.StatusCode < 300 && (res.Request.Method == "PUT" || res.Request.Method == "PATCH") {
 			s.exitCache.invalidate()
 		}
-		return nil
+		return filterCoreSettings(res)
 	}
 	s.registerRoutes()
 	return s
@@ -88,6 +92,7 @@ func (s *Server) registerRoutes() {
 		s.mux.HandleFunc("POST /api/auth/"+route, s.handleAuth)
 	}
 
+	s.mux.HandleFunc("POST /api/settings/proxy-password", s.requireAuth(s.handleNewPassword))
 	// System
 	for _, method := range []string{"GET", "PATCH", "DELETE"} {
 		s.mux.HandleFunc(method+" /api/settings/traffic", s.requireAuth(s.handleTrafficSettings))
@@ -114,6 +119,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/profiles/{id}/yaml", s.requireAuth(s.handleProfileYAML))
 
 	// Settings
+	s.mux.HandleFunc("PATCH /api/settings/proxy-host", s.requireAuth(s.handleProxyHost))
 	s.mux.HandleFunc("GET /api/settings", s.requireAuth(s.handleGetSettings))
 	s.mux.HandleFunc("PATCH /api/settings/updates", s.requireAuth(s.handleUpdateSettings))
 	s.mux.HandleFunc("PUT /api/settings", s.requireAuth(s.handleUpdateSettings))

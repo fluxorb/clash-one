@@ -67,6 +67,12 @@ var regionalSpecs = []regionSpec{
 	},
 }
 
+// Only the active legacy profile can supply authentication before panel takeover.
+func HasProfileAuth(p *store.Profile) bool {
+	cfg, err := baseConfig(p)
+	return err == nil && (cfg["authentication"] != nil || cfg["skip-auth-prefixes"] != nil)
+}
+
 // GenerateConfig produces the final mihomo config.yaml bytes from the active profile
 // (or a clean standby config when profile is nil) and global settings.
 func GenerateConfig(profile *store.Profile, settings store.Settings, controllerAddr string) ([]byte, error) {
@@ -170,6 +176,20 @@ func applyRuntimeSettings(cfg map[string]any, s store.Settings, controllerAddr s
 	}
 
 	cfg["mixed-port"] = s.MixedPort
+	if s.ProxyAuthManaged || s.ProxyAuthEnabled {
+		delete(cfg, "authentication")
+		delete(cfg, "skip-auth-prefixes")
+	}
+	if s.ProxyAuthEnabled {
+		if s.ProxyPassword == "" {
+			// A missing private file must never open an anonymous listener.
+			for _, key := range []string{"mixed-port", "port", "socks-port"} {
+				cfg[key] = 0
+			}
+		} else {
+			cfg["authentication"] = []string{s.ProxyUsername + ":" + s.ProxyPassword}
+		}
+	}
 	cfg["allow-lan"] = s.AllowLan
 	cfg["ipv6"] = s.IPv6
 	cfg["mode"] = s.Mode

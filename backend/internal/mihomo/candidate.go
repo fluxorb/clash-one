@@ -48,6 +48,7 @@ func (m *Manager) ApplyCandidate(ctx context.Context, data []byte, active bool, 
 		undo, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
 		if err := m.reload(undo); err != nil {
+			m.stopLocked()
 			return errors.Join(cause, fmt.Errorf("重新加载原配置失败: %w", err))
 		}
 		return cause
@@ -65,6 +66,7 @@ func (m *Manager) ApplyCandidate(ctx context.Context, data []byte, active bool, 
 	}
 	if err := commit(); err != nil {
 		if restoreErr := m.WriteConfig(previous); restoreErr != nil {
+			m.stopLocked()
 			return errors.Join(err, fmt.Errorf("恢复原配置文件失败: %w", restoreErr))
 		}
 		return rollback(err)

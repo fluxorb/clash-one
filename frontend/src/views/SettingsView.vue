@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { isLanIPv4, proxyEnvironment } from '@/lib/proxyEnv'
 import { toast } from '@/lib/toast'
 import { Check, ChevronDown, Copy, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
+import ProxyAuth from '@/components/ProxyAuth.vue'
 import TrafficSettings from '@/components/TrafficSettings.vue'
 import AccountSettings from '@/components/AccountSettings.vue'
 import ResourceUpdates from '@/components/ResourceUpdates.vue'
@@ -19,6 +21,11 @@ const reloading = ref(false)
 const restarting = ref(false)
 const maintaining = ref(false)
 const copied = ref(false)
+const proxyAuth = ref<InstanceType<typeof ProxyAuth>>()
+const applied = ref<Settings & { proxyPassword?: string }>()
+const hostIp = ref('')
+const invalidHost = computed(() => !!hostIp.value && !isLanIPv4(hostIp.value))
+const revision = ref(0)
 const portError = ref('')
 const savedSnapshot = ref('')
 let copyTimer: ReturnType<typeof setTimeout> | null = null
@@ -41,11 +48,7 @@ const form = reactive<Settings>({
   controllerSecret: '',
 })
 
-const hostIp = computed(() => location.hostname || '127.0.0.1')
-const proxyEnvSnippet = computed(
-  () =>
-    `HTTPS_PROXY=http://${hostIp.value}:${form.mixedPort}\nHTTP_PROXY=http://${hostIp.value}:${form.mixedPort}\nNO_PROXY=localhost,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`
-)
+const proxyEnvSnippet = computed(() => proxyEnvironment(hostIp.value, applied.value))
 
 const switches = [
   ['allowLan', '允许局域网设备连接 (allow-lan)', '开启后同局域网的电脑、手机或其他 Docker 容器均可使用代理'],
@@ -58,11 +61,15 @@ const formKeys: Array<keyof Settings> = ['mixedPort', 'allowLan', 'ipv6', 'logLe
 function snapshotForm() {
   return JSON.stringify(formKeys.map((k) => form[k]))
 }
-const hasUnsavedChanges = computed(() => savedSnapshot.value !== '' && snapshotForm() !== savedSnapshot.value)
+const hasUnsavedChanges = computed(() => savedSnapshot.value !== '' && (proxyAuth.value?.dirty || hostIp.value !== (applied.value?.proxyHostIP ?? '') || snapshotForm() !== savedSnapshot.value))
 
 async function load() {
   try {
-    const s = await api.getSettings()
+    const { proxyPassword, ...s } = await api.getSettingsEditor()
+    hostIp.value = s.proxyHostIP ?? ''
+    copied.value = false
+    applied.value = { ...s, proxyPassword }
+    revision.value++
     Object.assign(form, s)
     savedSnapshot.value = snapshotForm()
   } catch (e: any) {
@@ -71,17 +78,35 @@ async function load() {
 }
 
 async function save() {
+  if (!applied.value || saving.value) return
   const port = Number(form.mixedPort)
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     portError.value = '请填写 1 至 65535 之间的有效端口号'
     return
   }
   portError.value = ''
+  if (invalidHost.value) {
+    document.getElementById('proxy-host-ip')?.focus()
+    return
+  }
+  const auth = proxyAuth.value?.changes()
+  if (!auth) return
   saving.value = true
   try {
-    const res = await api.updateSettings({ ...form })
-    Object.assign(form, res.settings)
-    savedSnapshot.value = snapshotForm()
+    if (!proxyAuth.value?.dirty && snapshotForm() === savedSnapshot.value && hostIp.value !== (applied.value.proxyHostIP ?? '')) {
+      const saved = await api.saveProxyHost(hostIp.value)
+      applied.value.proxyHostIP = form.proxyHostIP = hostIp.value = saved.proxyHostIP
+      toast.success(saved.proxyHostIP ? '宿主机 IP 已保存' : '宿主机 IP 已清除')
+      emit('changed')
+      return
+    }
+    const payload = { ...form }
+    if (hostIp.value !== (applied.value.proxyHostIP ?? '')) payload.proxyHostIP = hostIp.value
+    else delete payload.proxyHostIP
+    delete payload.proxyAuthEnabled
+    delete payload.proxyUsername
+    const res = await api.updateSettings({ ...payload, ...auth })
+    await load()
     if (res.reloadOk) {
       toast.success('设置已保存并热重载生效')
     } else {
@@ -161,7 +186,7 @@ onUnmounted(() => {
         <h1 class="text-2xl font-bold tracking-tight">系统与内核设置</h1>
         <p class="hidden md:block text-sm text-muted-foreground mt-0.5">修改端口、局域网共享、TUN 透明代理与 Geo 数据维护</p>
       </div>
-      <Button :disabled="saving || maintaining" @click="save" class="relative">
+      <Button :disabled="saving || maintaining || !applied || proxyAuth?.generating" @click="save" class="relative">
         <Loader2 v-if="saving" class="h-4 w-4 animate-spin" />
         <Save v-else class="h-4 w-4" />
         保存并应用
@@ -217,6 +242,8 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <ProxyAuth v-if="applied" ref="proxyAuth" :key="revision" :saved="applied" :disabled="saving || maintaining" />
+
       <div class="divide-y divide-border pt-2">
         <div v-for="[key, label, hint] in switches" :key="key"
           class="flex items-center justify-between gap-4 -mx-2 rounded-lg px-2 py-3 transition-colors hover:bg-muted/30">
@@ -253,7 +280,7 @@ onUnmounted(() => {
       <div class="grid gap-3 sm:grid-cols-2">
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">软件版本</span>
-          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || 'v1.5.7' }}</span>
+          <span class="font-mono text-sm font-semibold">Clash One {{ props.status?.appVersion || '—' }}</span>
         </div>
         <div class="flex items-center justify-between rounded-lg border border-border bg-muted/30 px-3.5 py-2.5">
           <span class="text-xs text-muted-foreground">Mihomo 内核版本</span>
@@ -283,19 +310,31 @@ onUnmounted(() => {
     </Card>
 
     <!-- Docker Proxy Helper -->
-    <Card class="p-5 space-y-3">
+    <Card v-if="applied" class="p-5 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 class="font-semibold text-base">其他 Docker 容器代理环境变量</h2>
-          <p class="text-xs text-muted-foreground mt-0.5">可直接复制到其他容器的环境变量中走本服务代理</p>
         </div>
-        <Button variant="outline" size="sm" @click="copyEnv">
+        <Button variant="outline" size="sm" :disabled="!proxyEnvSnippet" @click="copyEnv">
           <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-500" />
           <Copy v-else class="h-3.5 w-3.5" />
           一键复制
         </Button>
       </div>
-      <pre class="rounded-lg border border-border bg-muted/40 p-3 text-xs font-mono overflow-x-auto">{{ proxyEnvSnippet }}</pre>
+      <div class="space-y-1.5">
+        <label for="proxy-host-ip" class="text-sm font-medium">宿主机 IP</label>
+        <input id="proxy-host-ip" v-model.trim="hostIp" type="text" inputmode="decimal" autocomplete="off"
+          :disabled="saving" :aria-invalid="invalidHost" placeholder="请输入 NAS 或宿主机的局域网 IPv4 地址"
+          class="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono outline-none focus:ring-2 focus:ring-ring aria-invalid:border-destructive"
+          @input="copied = false" />
+        <p v-if="invalidHost" class="text-xs text-destructive" role="alert">请填写有效的局域网 IPv4 地址，不含协议和端口。</p>
+        <p v-else-if="hostIp && hostIp !== applied.proxyHostIP" class="text-xs text-muted-foreground">点击「保存并应用」更新地址，无需重载内核。</p>
+      </div>
+      <p v-if="!applied.allowLan" class="text-sm text-muted-foreground">请先开启「允许局域网设备连接」并保存。</p>
+      <p v-else-if="!hostIp || invalidHost" class="text-xs text-muted-foreground">填写宿主机 IP 后生成代理环境变量。</p>
+      <p v-else-if="applied.legacyProxyAuth" class="text-sm text-muted-foreground">代理认证由配置文件管理，请使用配置中的凭据。</p>
+      <p v-else-if="!proxyEnvSnippet" class="text-sm text-destructive">代理凭据不可用，请先重新设置。</p>
+      <pre v-else class="rounded-lg border border-border bg-muted/40 p-3 text-xs font-mono whitespace-pre-wrap break-all">{{ proxyEnvSnippet }}</pre>
     </Card>
       </div>
     </div>

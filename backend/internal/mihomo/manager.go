@@ -75,11 +75,20 @@ func (m *Manager) WriteConfig(content []byte) error {
 	if err := os.MkdirAll(m.configDir, 0o755); err != nil {
 		return err
 	}
-	tmp := m.ConfigPath() + ".tmp"
-	if err := os.WriteFile(tmp, content, 0o644); err != nil {
+	tmp, err := os.CreateTemp(m.configDir, ".runtime-*.yaml")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, m.ConfigPath())
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(content)
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(tmp.Name(), m.ConfigPath())
 }
 
 // geoMu serializes config changes, restarts and resource replacements.

@@ -65,6 +65,12 @@ type Profile struct {
 
 // Settings holds global mihomo runtime settings controlled from the Web UI.
 type Settings struct {
+	ProxyHostIP      string `json:"proxyHostIP,omitempty"`
+	ProxyAuthManaged bool   `json:"proxyAuthManaged,omitempty"`
+	ProxyAuthEnabled bool   `json:"proxyAuthEnabled"`
+	ProxyUsername    string `json:"proxyUsername"`
+	ProxyPasswordSet bool   `json:"proxyPasswordSet"`
+	ProxyPassword    string `json:"-"`
 	DirectUpdates    bool   `json:"directUpdates"`
 	GeoDays          int    `json:"geoDays"`
 	GeoTime          string `json:"geoTime"`
@@ -84,6 +90,8 @@ type Settings struct {
 
 // AppState is the persisted root state stored in state.json.
 type AppState struct {
+	ProxyFile       string    `json:"proxyFile,omitempty"`
+	ProxyDigest     string    `json:"proxyDigest,omitempty"`
 	ActiveProfileID string    `json:"activeProfileId"`
 	Profiles        []Profile `json:"profiles"`
 	Settings        Settings  `json:"settings"`
@@ -142,7 +150,11 @@ func (s *Store) load() error {
 		st.Settings.GeoTime = "04:00"
 	}
 	if st.Settings.MixedPort == 0 {
-		st.Settings = DefaultSettings()
+		if st.Settings.ProxyAuthEnabled {
+			st.Settings.MixedPort = 7890
+		} else {
+			st.Settings = DefaultSettings()
+		}
 	}
 	if st.Profiles == nil {
 		st.Profiles = []Profile{}
@@ -152,6 +164,7 @@ func (s *Store) load() error {
 			st.Profiles[i].Template = TemplateACL4SSR
 		}
 	}
+	s.readProxySecret(&st)
 	s.state = st
 	return nil
 }
@@ -162,7 +175,7 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, s.path)
@@ -182,10 +195,20 @@ func (s *Store) Commit(next AppState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old := s.state
+	staged, err := s.stageProxySecret(&next)
+	if err != nil {
+		return err
+	}
 	s.state = next
 	if err := s.saveLocked(); err != nil {
 		s.state = old
+		if staged != "" {
+			os.Remove(staged)
+		}
 		return err
+	}
+	if old.ProxyFile != next.ProxyFile && secretName.MatchString(old.ProxyFile) {
+		os.Remove(filepath.Join(filepath.Dir(s.path), old.ProxyFile))
 	}
 	return nil
 }

@@ -16,11 +16,9 @@ func (s *Server) updateClient(direct bool) *http.Client {
 	if direct {
 		return official.Client(0)
 	}
-	port := s.store.GetSettings().MixedPort
-	if port <= 0 {
-		port = 7890
-	}
-	return official.Client(port)
+	client := official.Client(0)
+	client.Transport.(*http.Transport).Proxy = http.ProxyURL(proxyAddress(s.store.GetSettings()))
+	return client
 }
 
 func (s *Server) handleMaintenance(w http.ResponseWriter, r *http.Request) {

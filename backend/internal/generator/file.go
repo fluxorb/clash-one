@@ -30,7 +30,7 @@ func EditableFile(p *store.Profile) ([]byte, string, error) {
 }
 
 // These fields are replaced or removed by applyRuntimeSettings, regardless of source.
-var managedKeys = []string{"mixed-port", "allow-lan", "ipv6", "mode", "log-level", "unified-delay", "tcp-concurrent", "external-controller", "secret", "find-process-mode", "global-client-fingerprint", "geodata-mode", "geo-auto-update", "geox-url", "profile", "tun"}
+var managedKeys = []string{"authentication", "skip-auth-prefixes", "mixed-port", "allow-lan", "ipv6", "mode", "log-level", "unified-delay", "tcp-concurrent", "external-controller", "secret", "find-process-mode", "global-client-fingerprint", "geodata-mode", "geo-auto-update", "geox-url", "profile", "tun"}
 
 // Split at the first catch-all. Never guess which rules belong to a custom
 // block if both the block and its boundary have changed ambiguously.
@@ -204,6 +204,18 @@ func SaveEditableFile(p *store.Profile, text, revision string) error {
 	for key := range original {
 		if _, ok := doc[key]; !ok && key != "proxies" {
 			edits[key] = nil
+		}
+	}
+	// Keep legacy overrides hidden from the editor, including explicit removals.
+	if p.FileOverrides != "" {
+		var previous map[string]any
+		if err := yaml.Unmarshal([]byte(p.FileOverrides), &previous); err != nil {
+			return err
+		}
+		for _, key := range []string{"authentication", "skip-auth-prefixes"} {
+			if value, ok := previous[key]; ok {
+				edits[key] = value
+			}
 		}
 	}
 	next.FileOverrides = ""

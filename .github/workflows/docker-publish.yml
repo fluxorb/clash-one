@@ -1,63 +1,126 @@
-name: Build and Publish Docker Image
+name: Test and publish Clash One
 
 on:
   push:
+    branches: [main]
     tags: ["[0-9]*", "v*"]
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
-  build-and-push:
+  regression:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Typecheck, frontend tests and embedded assets
+        working-directory: frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run typecheck
+          for test in tests/*.mjs; do node "$test"; done
+          npm run build:embed
+      - name: Prepare dependencies and verified official fixtures
+        run: |
+          set -euo pipefail
+          core=$(sed -n 's/^ARG MIHOMO_VERSION=//p' Dockerfile)
+          test -n "$core"
+          docker run --rm -v "$PWD/backend:/src:ro" -w /src \
+            -v modules:/go/pkg/mod -v cache:/root/.cache/go-build -v fixtures:/out \
+            -e CGO_ENABLED=0 -e CORE="$core" golang:1.24-alpine sh -ec '
+              go mod download
+              go run -buildvcs=false ./cmd/resources "$CORE" amd64 /out
+              chmod +x /out/mihomo
+              tar -czf /out/geo-backup.tar.gz -C /out/geo geoip.dat geosite.dat geoip.metadb ASN.mmdb'
+      - name: Offline Go regression, real Mihomo, four Geo databases and vet
+        run: |
+          docker run --rm --network none -v "$PWD/backend:/src:ro" -w /src \
+            -v "$PWD/.github/scripts:/checks:ro" -v modules:/go/pkg/mod -v cache:/root/.cache/go-build \
+            -v fixtures:/opt/clash-one:ro -e CGO_ENABLED=0 \
+            -e MIHOMO_TEST_BIN=/opt/clash-one/mihomo -e GEO_TEST_ARCHIVE=/opt/clash-one/geo-backup.tar.gz \
+            golang:1.24-alpine sh /checks/regression.sh
 
-      # The Alpine runtime stage installs packages for the target architecture.
-      - name: Set up ARM64 emulation
-        uses: docker/setup-qemu-action@v3
+  release:
+    needs: regression
+    if: success() && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      packages: write
+    concurrency: clash-one-release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check version against tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          grep -Fx "const AppVersion = \"v$version\"" backend/internal/server/handlers.go
+          grep -F "org.opencontainers.image.version=\"v$version\"" Dockerfile
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: docker/setup-docker-action@v5
+        with:
+          daemon-config: |
+            {"features":{"containerd-snapshotter":true}}
+      - uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry (GHCR)
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ github.repository_owner }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Extract Docker metadata (tags & labels)
-        id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: |
-            ghcr.io/${{ github.repository }}
-            ${{ github.repository_owner }}/clash-one
-          tags: |
-            type=semver,pattern={{version}}
-            type=raw,value=latest
-
-      - name: Build and push multi-arch Docker image
+      - uses: docker/setup-buildx-action@v3
+      - name: Build both candidates locally without publishing
         uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          load: true
+          push: false
+          provenance: false
+          tags: clash-one:candidate
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Offline startup, legacy config and restart on both architectures
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            name="candidate-$arch"
+            dir="$RUNNER_TEMP/$name"
+            mkdir "$dir"
+            echo '{"profiles":[],"settings":{"mixedPort":17890,"mode":"rule"}}' > "$dir/state.json"
+            docker run -d --name "$name" --platform "linux/$arch" --pull never --network none \
+              -v "$dir:/config" -v "$PWD/.github/scripts:/checks:ro" clash-one:candidate
+            docker exec "$name" sh /checks/smoke.sh first
+            docker restart "$name"
+            docker exec "$name" sh /checks/smoke.sh restart
+            docker stop "$name"
+          done
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish the tested image, version first and latest last
+        run: |
+          set -euo pipefail
+          for tag in "$VERSION" latest; do
+            for repo in "ghcr.io/$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY"; do
+              docker tag clash-one:candidate "$repo:$tag"
+              docker push "$repo:$tag"
+              docker buildx imagetools inspect --raw "$repo:$tag" | jq -e '
+                [.manifests[].platform | select(.os == "linux") | .architecture]
+                | index("amd64") != null and index("arm64") != null'
+            done
+          done
 
       - name: Sync README to Docker Hub Overview
         continue-on-error: true

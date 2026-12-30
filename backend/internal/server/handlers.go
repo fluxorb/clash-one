@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
+	"net/netip"
 	"runtime"
 	"strconv"
 	"strings"
@@ -18,7 +18,7 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.6.0"
+const AppVersion = "v1.7.0"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())
@@ -419,7 +419,11 @@ func (s *Server) handleProfileYAML(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, view)
 		return
 	}
-	yml, err := generator.GenerateConfig(&p, s.store.GetSettings(), s.mihomo.ControllerAddr())
+	preview := s.store.GetSettings()
+	preview.ProxyAuthManaged = true
+	preview.ProxyAuthEnabled = false
+	preview.ProxyPassword = ""
+	yml, err := generator.GenerateConfig(&p, preview, s.mihomo.ControllerAddr())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
@@ -428,11 +432,65 @@ func (s *Server) handleProfileYAML(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, s.store.GetSettings())
+	next := s.store.Snapshot()
+	view := struct {
+		store.Settings
+		Legacy   bool   `json:"legacyProxyAuth"`
+		Password string `json:"proxyPassword,omitempty"`
+	}{Settings: next.Settings, Legacy: legacyAuth(next)}
+	// Only the signed-in settings editor requests these details. Do not
+	// populate the regular settings, update or system status responses.
+	if r.URL.Query().Get("proxyDetails") == "1" {
+		if next.Settings.ProxyAuthEnabled {
+			view.Password = next.Settings.ProxyPassword
+		}
+	}
+	writeJSON(w, 200, view)
+}
+
+func validProxyHost(host string) bool {
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.Is4() && addr.IsPrivate()
+}
+
+// Only the environment-variable helper uses this value. Serialize first-use
+// writes with manual edits, without regenerating or reloading the core config.
+func (s *Server) handleProxyHost(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IP         *string `json:"proxyHostIP"`
+		Initialize bool    `json:"initialize"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil || req.IP == nil {
+		writeJSON(w, 400, map[string]string{"error": "请提供宿主机 IP"})
+		return
+	}
+	host := strings.TrimSpace(*req.IP)
+	if (host != "" || req.Initialize) && !validProxyHost(host) {
+		writeJSON(w, 400, map[string]string{"error": "请填写宿主机的局域网 IPv4 地址"})
+		return
+	}
+	s.changeMu.Lock()
+	defer s.changeMu.Unlock()
+	next := s.store.Snapshot()
+	current := next.Settings.ProxyHostIP
+	if host != current && (!req.Initialize || current == "") {
+		next.Settings.ProxyHostIP = host
+		if err := s.store.Commit(next); err != nil {
+			writeJSON(w, 500, map[string]string{"error": "宿主机 IP 保存失败"})
+			return
+		}
+	}
+	writeJSON(w, 200, map[string]string{"proxyHostIP": next.Settings.ProxyHostIP})
 }
 
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var incoming store.Settings
+	var incoming struct {
+		store.Settings
+		HostIP   *string `json:"proxyHostIP"`
+		Enabled  *bool   `json:"proxyAuthEnabled"`
+		Password string  `json:"proxyPassword"`
+		Takeover bool    `json:"takeOverProxyAuth"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "设置参数格式错误"})
 		return
@@ -461,6 +519,24 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if incoming.MixedPort < 1 || incoming.MixedPort > 65535 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "混合端口必须为 1 至 65535 之间的整数"})
 		return
+	}
+	if incoming.HostIP != nil {
+		host := strings.TrimSpace(*incoming.HostIP)
+		if host != "" && !validProxyHost(host) {
+			writeJSON(w, 400, map[string]string{"error": "请填写宿主机的局域网 IPv4 地址"})
+			return
+		}
+		cur.ProxyHostIP = host
+	}
+	if incoming.Enabled != nil && (*incoming.Enabled || cur.ProxyAuthEnabled) {
+		if !cur.ProxyAuthManaged && legacyAuth(next) && !incoming.Takeover {
+			writeJSON(w, 409, map[string]string{"error": "当前配置已包含代理认证，请确认由面板接管"})
+			return
+		}
+		if err := cur.SetProxyAuth(*incoming.Enabled, incoming.ProxyUsername, incoming.Password); err != nil {
+			writeJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		}
 	}
 	cur.MixedPort = incoming.MixedPort
 	cur.AllowLan = incoming.AllowLan
@@ -511,13 +587,7 @@ func (s *Server) fetchOne(ctx context.Context, p *store.Profile, title *string) 
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: p.AllowInsecure},
 	}
 	if p.UseCoreProxy {
-		port := s.store.GetSettings().MixedPort
-		if port <= 0 {
-			port = 7890
-		}
-		if proxyURL, parseErr := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", port)); parseErr == nil {
-			transport.Proxy = http.ProxyURL(proxyURL)
-		}
+		transport.Proxy = http.ProxyURL(proxyAddress(s.store.GetSettings()))
 	} else if p.UseSystemProxy {
 		transport.Proxy = http.ProxyFromEnvironment
 	}

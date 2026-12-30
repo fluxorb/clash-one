@@ -62,7 +62,7 @@ func main() {
 		yml, _ = generator.GenerateConfig(nil, settings, controllerAddr)
 	}
 	if err := mgr.WriteConfig(yml); err != nil {
-		log.Printf("[warn] 写入初始 config.yaml 失败: %v", err)
+		log.Fatalf("写入初始 config.yaml 失败，拒绝启动旧配置: %v", err)
 	}
 
 	// Start mihomo subprocess (non-fatal if binary absent in local dev)
