@@ -12,9 +12,11 @@ import (
 
 type connectionSample struct {
 	ID               string
+	Account          string `json:"-"`
+	Internal         bool   `json:"-"`
 	Upload, Download int64
 	Metadata         struct {
-		Network, SourceIP, DestinationIP, Host string
+		Network, SourceIP, SourcePort, DestinationIP, Host, InboundUser string
 	}
 }
 
@@ -39,19 +41,22 @@ func (t usageTable) add(key string, delta usageBytes, limit int) {
 
 type trafficPair struct{ source, target string }
 type dailyUsage struct {
-	pairs                       map[trafficPair]usageBytes
-	changed                     map[trafficPair]bool
-	source, domain, destination usageTable
+	pairs                              map[trafficPair]usageBytes
+	changed                            map[trafficPair]bool
+	source, domain, destination, users usageTable
 }
 
 func newDailyUsage() *dailyUsage {
-	return &dailyUsage{source: usageTable{}, domain: usageTable{}, destination: usageTable{}, pairs: make(map[trafficPair]usageBytes), changed: make(map[trafficPair]bool)}
+	return &dailyUsage{users: usageTable{}, source: usageTable{}, domain: usageTable{}, destination: usageTable{}, pairs: make(map[trafficPair]usageBytes), changed: make(map[trafficPair]bool)}
 }
 
 type ranking struct {
 	mu sync.Mutex
 	trafficStorage
 	previous map[string]usageBytes
+	owners   map[string]string
+	active   map[string]int
+	sampled  time.Time
 	days     map[string]*dailyUsage
 	since    time.Time
 }
@@ -76,7 +81,30 @@ func ipKey(raw string) string {
 func (r *ranking) observe(now time.Time, rows []connectionSample) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.disabled || r.closed {
+	if r.closed {
+		return
+	}
+	owners := make(map[string]string, len(rows))
+	r.active = map[string]int{}
+	r.sampled = now
+	for _, c := range rows {
+		if c.ID == "" || c.Internal {
+			continue
+		}
+		if _, seen := owners[c.ID]; seen {
+			continue
+		}
+		id, seen := r.owners[c.ID]
+		if !seen {
+			id = c.Account
+		}
+		owners[c.ID] = id
+		if id != "" {
+			r.active[id]++
+		}
+	}
+	r.owners = owners
+	if r.disabled {
 		return
 	}
 	if r.days == nil {
@@ -92,7 +120,7 @@ func (r *ranking) observe(now time.Time, rows []connectionSample) {
 	}
 	next := make(map[string]usageBytes, len(rows))
 	for _, c := range rows {
-		if c.ID == "" || c.Upload < 0 || c.Download < 0 {
+		if c.Internal || c.ID == "" || c.Upload < 0 || c.Download < 0 {
 			continue
 		}
 		if _, duplicate := next[c.ID]; duplicate {
@@ -135,21 +163,52 @@ func (r *ranking) observe(now time.Time, rows []connectionSample) {
 		if target == "" {
 			target = dest
 		}
-		if source != "" && target != "" {
-			key := trafficPair{source, target}
-			// Keep existing pairs even after reaching the daily memory limit.
-			if b, ok := bucket.pairs[key]; ok || len(bucket.pairs) < 8192 {
-				bucket.pairs[key] = b.plus(delta)
-				if r.db != nil {
-					bucket.changed[key] = true
-				}
-			}
+		bucket.addPair(source, target, delta, r.db != nil)
+		if id := owners[c.ID]; id != "" {
+			bucket.users[id] = bucket.users[id].plus(delta)
+			bucket.addPair("user:"+id, target, delta, r.db != nil)
 		}
 		bucket.domain.add(host, delta, 4096)
 		bucket.destination.add(dest, delta, 4096)
 	}
 	r.previous = next
 	r.baseline = false
+}
+
+func (b *dailyUsage) addPair(source, target string, delta usageBytes, persist bool) {
+	if source == "" || target == "" {
+		return
+	}
+	key := trafficPair{source, target}
+	if old, ok := b.pairs[key]; ok || len(b.pairs) < 16384 {
+		b.pairs[key] = old.plus(delta)
+		if persist {
+			b.changed[key] = true
+		}
+	}
+}
+
+func (r *ranking) userTotals(now time.Time, users []userInfo) trafficPrefs {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.expire(now)
+	for i := range users {
+		u := &users[i]
+		if now.Sub(r.sampled) < 40*time.Second {
+			u.Active = r.active[u.ID]
+		}
+		for day, b := range r.days {
+			if !inPeriod(day, now, "week") {
+				continue
+			}
+			v := b.users[u.ID]
+			u.Recent += v.Up + v.Down
+			if inPeriod(day, now, "today") {
+				u.Today = v.Up + v.Down
+			}
+		}
+	}
+	return trafficPrefs{!r.disabled, r.retention()}
 }
 
 type rankRow struct {
@@ -207,13 +266,18 @@ func (r *ranking) details(now time.Time, period, by, selected string) (usageTabl
 		if !inPeriod(day, now, period) {
 			continue
 		}
-		if by == "source" {
+		if by == "user" {
+			all = all.plus(b.users[selected])
+		} else if by == "source" {
 			all = all.plus(b.source[selected])
 		} else {
 			all = all.plus(b.domain[selected])
 		}
 		for key, value := range b.pairs {
-			match, label := key.source, key.target
+			if strings.HasPrefix(key.source, "user:") != (by == "user") {
+				continue
+			}
+			match, label := strings.TrimPrefix(key.source, "user:"), key.target
 			if by == "domain" {
 				match, label = key.target, key.source
 			}
@@ -258,9 +322,23 @@ func (s *Server) handleRanking(w http.ResponseWriter, req *http.Request) {
 	q := req.URL.Query()
 	period, dimension := q.Get("period"), q.Get("by")
 	if (period != "today" && period != "yesterday" && period != "week" && period != "retained") ||
-		(dimension != "source" && dimension != "domain" && dimension != "destination") {
+		(dimension != "source" && dimension != "domain" && dimension != "destination" && dimension != "user") {
 		writeJSON(w, 400, map[string]string{"error": "统计参数无效"})
 		return
+	}
+	if dimension == "user" {
+		cfg := s.store.GetSettings()
+		valid := false
+		for _, u := range cfg.ProxyUsers {
+			if cfg.ProxyAuthEnabled && u.ID == q.Get("detail") {
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			writeJSON(w, 404, map[string]string{"error": "代理用户不可用"})
+			return
+		}
 	}
 	var rows []rankRow
 	data := map[string]any{}

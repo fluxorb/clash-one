@@ -187,7 +187,16 @@ func applyRuntimeSettings(cfg map[string]any, s store.Settings, controllerAddr s
 				cfg[key] = 0
 			}
 		} else {
-			cfg["authentication"] = []string{s.ProxyUsername + ":" + s.ProxyPassword}
+			var credentials []string
+			for _, user := range s.ProxyUsers {
+				if user.Enabled {
+					credentials = append(credentials, user.Username+":"+user.Password)
+				}
+			}
+			if len(credentials) == 0 {
+				credentials = []string{s.ProxyUsername + ":" + s.ProxyPassword}
+			}
+			cfg["authentication"] = credentials
 		}
 	}
 	cfg["allow-lan"] = s.AllowLan

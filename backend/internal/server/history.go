@@ -126,7 +126,7 @@ func (s *Server) sampleConnections(ctx context.Context) time.Duration {
 	if json.NewDecoder(io.LimitReader(b, 16<<20)).Decode(&snapshot) != nil {
 		return 30 * time.Second
 	}
-	s.ranking.observe(time.Now(), snapshot.Connections)
+	s.observeConnections(snapshot.Connections)
 	tcp, udp := 0, 0
 	for _, c := range snapshot.Connections {
 		switch c.Metadata.Network {

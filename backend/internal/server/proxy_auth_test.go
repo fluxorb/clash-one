@@ -270,6 +270,7 @@ func TestProxyAuthMihomo(t *testing.T) {
 	save(false, "")
 	check("socks5", "", true)
 	check("http", "", true)
+	checkUserMetadata(t, s)
 }
 
 func TestProxyAuthLegacy(t *testing.T) {

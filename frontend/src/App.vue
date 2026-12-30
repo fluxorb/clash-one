@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref } from 'vue'
-import { isLanIPv4 } from '@/lib/proxyEnv'
+import ProxyUsersView from '@/views/ProxyUsersView.vue'
 import { stopMonitoring } from '@/lib/live'
 import { Toaster } from 'vue-sonner'
 import { toast } from '@/lib/toast'
@@ -18,6 +18,7 @@ import { api, type SystemStatus } from '@/lib/api'
 
 const activeTab = ref<NavTab>('overview')
 const status = ref<SystemStatus | null>(null)
+const guiding = ref(false)
 const dark = ref(false)
 const authenticated = ref(false)
 const ready = ref(false)
@@ -54,19 +55,23 @@ function toggleDark() {
 async function loadStatus(initial = false) {
   try {
     const next = await api.systemStatus()
-    if (initial && !next.settings.proxyHostIP && isLanIPv4(window.location.hostname)) {
-      try {
-        const saved = await api.saveProxyHost(window.location.hostname, true)
-        next.settings.proxyHostIP = saved.proxyHostIP
-      } catch {
-        toast.warning('宿主机 IP 自动保存失败，请在设置中手动保存')
-      }
-    }
     if (authenticated.value || initial) {
       status.value = next
+      if (!next.settings.proxyAuthEnabled) {
+        guiding.value = false
+        if (activeTab.value === 'users') activeTab.value = 'settings'
+      }
       if (initial) activeTab.value = next.profileCount > 0 ? 'overview' : 'profiles'
     }
   } catch {}
+}
+
+function startGuide() {
+  if (authenticated.value && activeTab.value === 'settings' && status.value) {
+    status.value.settings.proxyAuthEnabled = true
+    guiding.value = true
+  }
+  void loadStatus()
 }
 
 async function initAuth() {
@@ -122,6 +127,7 @@ async function handleLogin() {
 function expire() {
   if (!authenticated.value) return
   stopMonitoring()
+  guiding.value = false
   status.value = null
   authenticated.value = false
   activeTab.value = 'overview'
@@ -194,6 +200,7 @@ onUnmounted(() => window.removeEventListener('session-expired', expire))
       :status="status"
       :dark="dark"
       :auth-required="true"
+      :guide="guiding && activeTab === 'settings'"
       @toggle-dark="toggleDark"
       @logout="handleLogout"
     />
@@ -204,10 +211,12 @@ onUnmounted(() => window.removeEventListener('session-expired', expire))
           @changed="loadStatus" />
         <ProxiesView v-else-if="activeTab === 'proxies'" :current-mode="status?.settings.mode" @mode-changed="loadStatus()" />
         <ProfilesView v-else-if="activeTab === 'profiles'" @changed="loadStatus" />
+        <ProxyUsersView v-else-if="activeTab === 'users' && status?.settings.proxyAuthEnabled" :guide="guiding"
+          @back="activeTab = 'settings'" @finish="guiding = false" @changed="loadStatus()" />
         <ConnectionsView v-else-if="activeTab === 'connections'" />
         <RulesView v-else-if="activeTab === 'rules'" />
         <LogsView v-else-if="activeTab === 'logs'" />
-        <SettingsView v-else-if="activeTab === 'settings'" :status="status" @changed="loadStatus" />
+        <SettingsView v-else-if="activeTab === 'settings'" :status="status" @changed="loadStatus" @guide="startGuide" />
       </div>
     </main>
   </div>

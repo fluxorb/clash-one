@@ -18,7 +18,7 @@ import (
 	"mihomo-verge/internal/store"
 )
 
-const AppVersion = "v1.7.1"
+const AppVersion = "v1.8.0"
 
 func (s *Server) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.mihomo.GetStatus(r.Context())
@@ -438,9 +438,8 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		Legacy   bool   `json:"legacyProxyAuth"`
 		Password string `json:"proxyPassword,omitempty"`
 	}{Settings: next.Settings, Legacy: legacyAuth(next)}
-	// Only the signed-in settings editor requests these details. Do not
-	// populate the regular settings, update or system status responses.
-	if r.URL.Query().Get("proxyDetails") == "1" {
+	// Only older single-account editors request this compatibility field.
+	if next.Settings.ProxyRevision == 0 && r.URL.Query().Get("proxyDetails") == "1" {
 		if next.Settings.ProxyAuthEnabled {
 			view.Password = next.Settings.ProxyPassword
 		}
@@ -453,8 +452,7 @@ func validProxyHost(host string) bool {
 	return err == nil && addr.Is4() && addr.IsPrivate()
 }
 
-// Only the environment-variable helper uses this value. Serialize first-use
-// writes with manual edits, without regenerating or reloading the core config.
+// Compatibility endpoint for v1.7.1 clients before multi-user setup.
 func (s *Server) handleProxyHost(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		IP         *string `json:"proxyHostIP"`
@@ -472,6 +470,10 @@ func (s *Server) handleProxyHost(w http.ResponseWriter, r *http.Request) {
 	s.changeMu.Lock()
 	defer s.changeMu.Unlock()
 	next := s.store.Snapshot()
+	if next.Settings.ProxyRevision > 0 {
+		writeJSON(w, 409, map[string]string{"error": "请在代理用户页修改地址"})
+		return
+	}
 	current := next.Settings.ProxyHostIP
 	if host != current && (!req.Initialize || current == "") {
 		next.Settings.ProxyHostIP = host
@@ -518,6 +520,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if incoming.MixedPort < 1 || incoming.MixedPort > 65535 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "混合端口必须为 1 至 65535 之间的整数"})
+		return
+	}
+	if cur.ProxyRevision > 0 && (incoming.Enabled != nil || incoming.HostIP != nil && *incoming.HostIP != cur.ProxyHostIP) {
+		writeJSON(w, 409, map[string]string{"error": "请在代理用户页管理认证和地址"})
 		return
 	}
 	if incoming.HostIP != nil {
@@ -587,7 +593,7 @@ func (s *Server) fetchOne(ctx context.Context, p *store.Profile, title *string) 
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: p.AllowInsecure},
 	}
 	if p.UseCoreProxy {
-		transport.Proxy = http.ProxyURL(proxyAddress(s.store.GetSettings()))
+		s.useProxy(transport, proxyAddress(s.store.GetSettings()))
 	} else if p.UseSystemProxy {
 		transport.Proxy = http.ProxyFromEnvironment
 	}

@@ -112,13 +112,18 @@ jobs:
       - name: Publish the tested image, version first and latest last
         run: |
           set -euo pipefail
+          expected=""
           for tag in "$VERSION" latest; do
             for repo in "ghcr.io/$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY"; do
               docker tag clash-one:candidate "$repo:$tag"
               docker push "$repo:$tag"
-              docker buildx imagetools inspect --raw "$repo:$tag" | jq -e '
-                [.manifests[].platform | select(.os == "linux") | .architecture]
-                | index("amd64") != null and index("arm64") != null'
+              digests=$(docker buildx imagetools inspect --raw "$repo:$tag" | jq -ec '
+                [.manifests[] | select(.platform.os == "linux") | {arch: .platform.architecture, digest}]
+                | sort_by(.arch) | select(map(.arch) == ["amd64","arm64"])
+                | select(all(.[]; .digest | test("^sha256:[0-9a-f]{64}$")))')
+              echo "$repo:$tag $digests"
+              if [[ -z "$expected" ]]; then expected="$digests"; fi
+              test "$expected" = "$digests"
             done
           done
 
@@ -131,3 +136,27 @@ jobs:
           repository: ${{ github.repository_owner }}/clash-one
           readme-filepath: ./README.md
           short-description: "Docker / NAS all-in-one Mihomo Web dashboard (amd64/arm64)"
+
+  github-release:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish release notes only for annotated release tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$tag")
+          # Lightweight tags retain the existing image-only workflow.
+          if [[ $(jq -r .object.type <<<"$ref") != tag ]]; then exit 0; fi
+          tag_sha=$(jq -r .object.sha <<<"$ref")
+          annotation=$(gh api "repos/$GH_REPO/git/tags/$tag_sha")
+          commit=$(jq -er 'select(.object.type == "commit") | .object.sha' <<<"$annotation")
+          [[ "$GITHUB_SHA" == "$commit" || "$GITHUB_SHA" == "$tag_sha" ]]
+          jq -er .message <<<"$annotation" > "$RUNNER_TEMP/notes.md"
+          if gh release view "$tag" >/dev/null 2>&1; then exit 0; fi
+          gh release create "$tag" --verify-tag --title "Clash One ${tag#v}" --notes-file "$RUNNER_TEMP/notes.md"

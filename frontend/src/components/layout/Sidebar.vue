@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch, onMounted, onUnmounted, ref } from 'vue'
 import {
-  Activity,
+  Activity, Users,
   LayoutDashboard,
   FileCode2,
   Globe,
@@ -14,13 +14,15 @@ import {
   ArrowDown,
   LogOut,
 } from 'lucide-vue-next'
+import ProxyGuide from '../ProxyGuide.vue'
 import { cn, formatBytes } from '@/lib/utils'
 import { stream } from '@/lib/live'
 import type { SystemStatus } from '@/lib/api'
 
-export type NavTab = 'overview' | 'proxies' | 'profiles' | 'connections' | 'rules' | 'logs' | 'settings'
+export type NavTab = 'overview' | 'proxies' | 'profiles' | 'users' | 'connections' | 'rules' | 'logs' | 'settings'
 
 const props = defineProps<{
+  guide?: boolean
   activeTab: NavTab
   status: SystemStatus | null
   dark: boolean
@@ -37,6 +39,7 @@ const navItems: Array<{ id: NavTab; label: string; icon: any }> = [
   { id: 'overview', label: '总览', icon: LayoutDashboard },
   { id: 'proxies', label: '代理', icon: Globe },
   { id: 'profiles', label: '配置管理', icon: FileCode2 },
+  { id: 'users', label: '代理用户', icon: Users },
   { id: 'connections', label: '连接', icon: Activity },
   { id: 'rules', label: '规则', icon: Shield },
   { id: 'logs', label: '日志', icon: ScrollText },
@@ -103,7 +106,9 @@ watch(() => !showTraffic.value || props.activeTab === 'overview', (hidden, _, cl
     <nav ref="nav" aria-label="主菜单"
       class="relative flex gap-1 px-3 max-md:overflow-x-auto max-md:overscroll-x-contain max-md:pb-2 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden md:flex-1 md:flex-col md:py-2">
       <button
-        v-for="item in navItems"
+        v-for="item in navItems.filter(item => item.id !== 'users' || status?.settings.proxyAuthEnabled)"
+        :data-guide-target="item.id === 'users' ? 1 : undefined"
+        :aria-describedby="guide && item.id === 'users' ? 'proxy-guide' : undefined"
         :key="item.id" :aria-current="activeTab === item.id ? 'page' : undefined"
         type="button"
         @click="emit('update:activeTab', item.id)"
@@ -129,6 +134,7 @@ watch(() => !showTraffic.value || props.activeTab === 'overview', (hidden, _, cl
         </span>
       </button>
     </nav>
+    <ProxyGuide v-if="guide && status?.settings.proxyAuthEnabled" :step="1" />
 
     <!-- Realtime Traffic -->
     <div v-if="activeTab !== 'overview'" class="hidden md:block mx-3 mb-3 rounded-xl border border-border bg-background/70 p-3 space-y-1.5">

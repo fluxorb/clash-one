@@ -14,7 +14,9 @@ export async function copyText(text: string) {
   area.readOnly = true
   area.value = text
   area.style.cssText = 'position:fixed;left:-9999px;top:0'
-  document.body.append(area)
+  // Keep the temporary selection inside the active modal's focus trap.
+  const container = previous?.closest('[role="dialog"]') ?? document.body
+  container.append(area)
   try {
     area.focus({ preventScroll: true })
     area.select()

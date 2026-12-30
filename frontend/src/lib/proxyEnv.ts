@@ -1,4 +1,4 @@
-import type { Settings } from './api'
+import type { ProxyUser, Settings } from './api'
 
 export function isLanIPv4(host: string) {
   const parts = host.split('.')
@@ -7,18 +7,30 @@ export function isLanIPv4(host: string) {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
 }
 
-export function proxyEnvironment(host: string, settings?: Settings & { proxyPassword?: string }) {
-  if (!isLanIPv4(host) || !settings?.allowLan || settings.legacyProxyAuth) return null
-  const { proxyAuthEnabled, proxyUsername, proxyPassword, mixedPort } = settings
-  let auth = ''
-  if (proxyAuthEnabled) {
-    if (!proxyUsername || !proxyPassword) return null
-    auth = encodeURIComponent(proxyUsername) + ':' + encodeURIComponent(proxyPassword) + '@'
-  }
-  const url = 'http://' + auth + host + ':' + mixedPort
+export function proxyParameters(host: string, port: number, user: ProxyUser) {
+  if (!isLanIPv4(host) || !user.username || !user.password || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  const server = host + ':' + port
+  const auth = encodeURIComponent(user.username) + ':' + encodeURIComponent(user.password) + '@' + server
+  const http = 'http://' + auth
   return {
-    HTTP_PROXY: url,
-    HTTPS_PROXY: url,
+    基础连接参数: { 代理服务器: 'http://' + server, 服务器IP: host, 端口: String(port), 用户名: user.username, 密码: user.password },
+    完整代理地址: { HTTP: http, SOCKS5: 'socks5://' + auth },
+    'Docker 容器环境变量': dockerVariables(http),
+  }
+}
+
+function dockerVariables(http: string) {
+  return {
+    HTTP_PROXY: http,
+    HTTPS_PROXY: http,
     NO_PROXY: 'localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12',
   }
+}
+
+export function guestVariables(settings: Settings, hostname: string) {
+  if (settings.proxyAuthEnabled || settings.legacyProxyAuth || !settings.allowLan) return null
+  const host = settings.proxyHostConfirmed ? settings.proxyHostIP : isLanIPv4(hostname) ? hostname : settings.proxyHostIP
+  const port = settings.proxyHostPort || settings.mixedPort
+  if (!host || !isLanIPv4(host) || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  return dockerVariables('http://' + host + ':' + port)
 }

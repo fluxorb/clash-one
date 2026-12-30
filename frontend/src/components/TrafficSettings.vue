@@ -55,7 +55,7 @@ onMounted(() => update(api.trafficSettings))
       <Button v-else variant="outline" size="sm" :disabled="busy" @click="update(api.trafficSettings)">{{ busy ? '读取中' : '重试' }}</Button>
     </div>
     <template v-if="current">
-      <p class="text-xs text-muted-foreground">按来源 IP、域名和目标 IP 汇总流量。关闭后停止采集，已有记录按保留时间清理。</p>
+      <p class="text-xs text-muted-foreground">按代理用户、来源 IP 和访问目标汇总流量。关闭后停止采集，已有记录按保留时间清理。</p>
       <div class="flex items-center justify-between gap-2 text-sm">
         <label for="traffic-days">保留时间</label>
         <select id="traffic-days" :value="current.retentionDays" :disabled="busy" @change="changeDays"

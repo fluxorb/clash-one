@@ -46,6 +46,8 @@ export interface Profile extends ProfileInput {
 
 export interface Settings {
   proxyHostIP?: string
+  proxyHostPort?: number
+  proxyHostConfirmed?: boolean
   proxyAuthEnabled?: boolean
   proxyUsername?: string
   proxyPasswordSet?: boolean
@@ -185,7 +187,45 @@ export interface TrafficRanking {
   since: number
 }
 
+export interface ProxyUser {
+  id: string
+  username: string
+  enabled: boolean
+  note: string
+  password?: string
+}
+export interface ProxyDirectory {
+  revision: number
+  enabled: boolean
+  legacy: boolean
+  broken: boolean
+  saved: number
+  ip: string
+  port: number
+  mixedPort: number
+  confirmed: boolean
+  allowLan: boolean
+  traffic: Pick<TrafficSettings, 'enabled' | 'retentionDays'>
+  users: (ProxyUser & { active: number; today: number; recent: number })[]
+}
+export type UserChange = {
+  action: 'enable' | 'disable' | 'address' | 'create' | 'edit' | 'toggle' | 'delete'
+  ip?: string
+  port?: number
+  takeover?: boolean
+  user?: Partial<ProxyUser>
+}
+export type CheckResult = { name: string; ok: boolean; message: string }
+
 export const api = {
+  proxyUsers: () => request<ProxyDirectory>('/api/proxy-users'),
+  proxyUser: (id: string) => request<ProxyUser>('/api/proxy-users?' + new URLSearchParams({ id })),
+  changeUsers: (revision: number, change: UserChange) => request<{ ok: boolean; firstActivation: boolean }>('/api/proxy-users', {
+    method: 'PATCH', body: JSON.stringify({ revision, ...change }),
+  }),
+  selfCheck: (id: string) => request<CheckResult[]>('/api/system/self-check', {
+    method: 'POST', body: JSON.stringify({ id }),
+  }),
   trafficSettings: () => request<TrafficSettings>('/api/settings/traffic'),
   saveTraffic: (enabled: boolean, retentionDays: number) =>
     request<TrafficSettings>('/api/settings/traffic', { method: 'PATCH', body: JSON.stringify({ enabled, retentionDays }) }),
@@ -193,8 +233,6 @@ export const api = {
   trafficDetail: (by: string, detail: string, period: string, order: string, search: string, page: number) =>
     request<Pick<TrafficRanking, 'rows' | 'page' | 'pages' | 'count'> & { up: number; down: number; linked: number }>(
       '/api/system/ranking?' + new URLSearchParams({ by, detail, period, order, search, page: String(page) })),
-  ranking: (by: string, period: string, page: number) =>
-    request<TrafficRanking>('/api/system/ranking?' + new URLSearchParams({ by, period, page: String(page) })),
   // Auth
   authStatus: () => request<{ authRequired: boolean; authenticated: boolean; setup: boolean; username?: string }>('/api/auth/status'),
   authenticate: (setup: boolean, payload: { username: string; password: string; remember: boolean }) =>
@@ -260,13 +298,8 @@ export const api = {
   saveUpdates: (prefs: Pick<Settings, 'directUpdates' | 'autoGeo' | 'geoDays' | 'geoTime'>) =>
     request<{ ok: boolean }>('/api/settings/updates', { method: 'PATCH', body: JSON.stringify(prefs) }),
   getSettings: () => request<Settings>('/api/settings'),
-  saveProxyHost: (proxyHostIP: string, initialize = false) =>
-    request<{ proxyHostIP: string }>('/api/settings/proxy-host', {
-      method: 'PATCH', body: JSON.stringify({ proxyHostIP, initialize }),
-    }),
-  getSettingsEditor: () => request<Settings & { proxyPassword?: string }>('/api/settings?proxyDetails=1'),
   newProxyPassword: () => request<{ password: string }>('/api/settings/proxy-password', { method: 'POST' }),
-  updateSettings: (settings: Settings & { proxyPassword?: string; takeOverProxyAuth?: boolean }) =>
+  updateSettings: (settings: Settings) =>
     request<{ settings: Settings; reloadOk: boolean; reloadError?: string }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(settings),

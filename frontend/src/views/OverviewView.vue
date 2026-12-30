@@ -8,7 +8,6 @@ import Card from '@/components/ui/Card.vue'
 import Button from '@/components/ui/Button.vue'
 import Trend from '@/components/Trend.vue'
 import ResourceUpdates from '@/components/ResourceUpdates.vue'
-import TrafficRanking from '@/components/TrafficRanking.vue'
 import NetworkChecks from '@/components/NetworkChecks.vue'
 
 const props = defineProps<{ status: SystemStatus }>()
@@ -185,8 +184,6 @@ const masked = computed(() => {
         </div>
       </Card>
     </div>
-
-    <TrafficRanking />
 
     <div class="grid gap-4 lg:grid-cols-2">
       <Card class="flex min-w-0 flex-col gap-4 p-5">

@@ -17,7 +17,7 @@ func (s *Server) updateClient(direct bool) *http.Client {
 		return official.Client(0)
 	}
 	client := official.Client(0)
-	client.Transport.(*http.Transport).Proxy = http.ProxyURL(proxyAddress(s.store.GetSettings()))
+	s.useProxy(client.Transport.(*http.Transport), proxyAddress(s.store.GetSettings()))
 	return client
 }
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 )
@@ -65,27 +66,31 @@ type Profile struct {
 
 // Settings holds global mihomo runtime settings controlled from the Web UI.
 type Settings struct {
-	ProxyHostIP      string `json:"proxyHostIP,omitempty"`
-	ProxyAuthManaged bool   `json:"proxyAuthManaged,omitempty"`
-	ProxyAuthEnabled bool   `json:"proxyAuthEnabled"`
-	ProxyUsername    string `json:"proxyUsername"`
-	ProxyPasswordSet bool   `json:"proxyPasswordSet"`
-	ProxyPassword    string `json:"-"`
-	DirectUpdates    bool   `json:"directUpdates"`
-	GeoDays          int    `json:"geoDays"`
-	GeoTime          string `json:"geoTime"`
-	AutoGeo          bool   `json:"autoGeo"`
-	MixedPort        int    `json:"mixedPort"`
-	AllowLan         bool   `json:"allowLan"`
-	IPv6             bool   `json:"ipv6"`
-	Mode             string `json:"mode"` // "rule" | "global" | "direct"
-	LogLevel         string `json:"logLevel"`
-	TunEnable        bool   `json:"tunEnable"`
-	TunStack         string `json:"tunStack"` // "system" | "gvisor" | "mixed"
-	UnifiedDelay     bool   `json:"unifiedDelay"`
-	TCPConcurrent    bool   `json:"tcpConcurrent"`
-	FakeIP           bool   `json:"fakeIp"`
-	ControllerSecret string `json:"controllerSecret"`
+	ProxyUsers         []ProxyUser `json:"-"`
+	ProxyRevision      int         `json:"proxyRevision,omitempty"`
+	ProxyHostPort      int         `json:"proxyHostPort,omitempty"`
+	ProxyHostConfirmed bool        `json:"proxyHostConfirmed,omitempty"`
+	ProxyHostIP        string      `json:"proxyHostIP,omitempty"`
+	ProxyAuthManaged   bool        `json:"proxyAuthManaged,omitempty"`
+	ProxyAuthEnabled   bool        `json:"proxyAuthEnabled"`
+	ProxyUsername      string      `json:"proxyUsername"`
+	ProxyPasswordSet   bool        `json:"proxyPasswordSet"`
+	ProxyPassword      string      `json:"-"`
+	DirectUpdates      bool        `json:"directUpdates"`
+	GeoDays            int         `json:"geoDays"`
+	GeoTime            string      `json:"geoTime"`
+	AutoGeo            bool        `json:"autoGeo"`
+	MixedPort          int         `json:"mixedPort"`
+	AllowLan           bool        `json:"allowLan"`
+	IPv6               bool        `json:"ipv6"`
+	Mode               string      `json:"mode"` // "rule" | "global" | "direct"
+	LogLevel           string      `json:"logLevel"`
+	TunEnable          bool        `json:"tunEnable"`
+	TunStack           string      `json:"tunStack"` // "system" | "gvisor" | "mixed"
+	UnifiedDelay       bool        `json:"unifiedDelay"`
+	TCPConcurrent      bool        `json:"tcpConcurrent"`
+	FakeIP             bool        `json:"fakeIp"`
+	ControllerSecret   string      `json:"controllerSecret"`
 }
 
 // AppState is the persisted root state stored in state.json.
@@ -185,6 +190,7 @@ func (s *Store) Snapshot() AppState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	cp := s.state
+	cp.Settings.ProxyUsers = slices.Clone(cp.Settings.ProxyUsers)
 	cp.Profiles = make([]Profile, len(s.state.Profiles))
 	copy(cp.Profiles, s.state.Profiles)
 	return cp
@@ -216,7 +222,9 @@ func (s *Store) Commit(next AppState) error {
 func (s *Store) GetSettings() Settings {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.state.Settings
+	cfg := s.state.Settings
+	cfg.ProxyUsers = slices.Clone(cfg.ProxyUsers)
+	return cfg
 }
 
 func (s *Store) UpdateSettings(fn func(*Settings)) (Settings, error) {

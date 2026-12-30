@@ -17,7 +17,7 @@ if grep -E -- '--- SKIP:' "$report"; then
   echo "Unexpected skipped test" >&2
   exit 1
 fi
-for name in TestImageArchive TestMihomoRelease TestProxyAuthMihomo TestProxyHostNoReload TestTrafficPersistence; do
+for name in TestImageArchive TestMihomoRelease TestProxyAuthMihomo TestProxyHostNoReload TestProxyUsers TestProxyUsersUpgrade TestProxyUsersTraffic TestFirstActivationAfterGuestAddress TestTrafficPersistence; do
   grep -F -- "--- PASS: $name (" "$report" || exit 1
 done
 grep '^ok' "$report"

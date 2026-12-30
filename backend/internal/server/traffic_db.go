@@ -144,7 +144,7 @@ func (r *ranking) open(dir string, now time.Time) error {
 		if err = rows.Scan(&day, &kind, &name, &b.Up, &b.Down); err != nil {
 			return err
 		}
-		if kind < 0 || kind > 2 || b.Up < 0 || b.Down < 0 {
+		if kind < 0 || kind > 3 || b.Up < 0 || b.Down < 0 {
 			return errors.New("无效流量记录")
 		}
 		if days[day] == nil {
@@ -179,8 +179,8 @@ func (r *ranking) open(dir string, now time.Time) error {
 	return nil
 }
 
-func (d *dailyUsage) tables() [3]usageTable {
-	return [3]usageTable{d.source, d.domain, d.destination}
+func (d *dailyUsage) tables() [4]usageTable {
+	return [4]usageTable{d.source, d.domain, d.destination, d.users}
 }
 
 func (r *ranking) save(now time.Time) {

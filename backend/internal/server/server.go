@@ -18,6 +18,7 @@ import (
 )
 
 type Server struct {
+	internalPorts sync.Map
 	history       history
 	ranking       ranking
 	releases      releases
@@ -93,6 +94,9 @@ func (s *Server) registerRoutes() {
 	}
 
 	s.mux.HandleFunc("POST /api/settings/proxy-password", s.requireAuth(s.handleNewPassword))
+	s.mux.HandleFunc("GET /api/proxy-users", s.requireAuth(s.handleProxyUsers))
+	s.mux.HandleFunc("PATCH /api/proxy-users", s.requireAuth(s.changeProxyUsers))
+	s.mux.HandleFunc("POST /api/system/self-check", s.requireAuth(s.handleSelfCheck))
 	// System
 	for _, method := range []string{"GET", "PATCH", "DELETE"} {
 		s.mux.HandleFunc(method+" /api/settings/traffic", s.requireAuth(s.handleTrafficSettings))
