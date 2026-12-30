@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { isLanIPv4, proxyEnvironment } from '@/lib/proxyEnv'
+import { copyText } from '@/lib/clipboard'
 import { toast } from '@/lib/toast'
 import { Check, ChevronDown, Copy, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
 import ProxyAuth from '@/components/ProxyAuth.vue'
@@ -20,7 +21,7 @@ const saving = ref(false)
 const reloading = ref(false)
 const restarting = ref(false)
 const maintaining = ref(false)
-const copied = ref(false)
+const copied = ref('')
 const proxyAuth = ref<InstanceType<typeof ProxyAuth>>()
 const applied = ref<Settings & { proxyPassword?: string }>()
 const hostIp = ref('')
@@ -48,7 +49,7 @@ const form = reactive<Settings>({
   controllerSecret: '',
 })
 
-const proxyEnvSnippet = computed(() => proxyEnvironment(hostIp.value, applied.value))
+const proxyEnv = computed(() => proxyEnvironment(hostIp.value, applied.value))
 
 const switches = [
   ['allowLan', '允许局域网设备连接 (allow-lan)', '开启后同局域网的电脑、手机或其他 Docker 容器均可使用代理'],
@@ -67,7 +68,7 @@ async function load() {
   try {
     const { proxyPassword, ...s } = await api.getSettingsEditor()
     hostIp.value = s.proxyHostIP ?? ''
-    copied.value = false
+    copied.value = ''
     applied.value = { ...s, proxyPassword }
     revision.value++
     Object.assign(form, s)
@@ -150,13 +151,13 @@ async function restartCore() {
   }
 }
 
-async function copyEnv() {
+async function copyEnv(label: string, text: string) {
   try {
-    await navigator.clipboard.writeText(proxyEnvSnippet.value)
-    copied.value = true
+    await copyText(text)
+    copied.value = label
     if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => { copied.value = false }, 1500)
-    toast.success('已复制容器通用代理环境变量')
+    copyTimer = setTimeout(() => { copied.value = '' }, 1500)
+    toast.success('已复制' + label)
   } catch {
     toast.error('复制失败，请手动选中复制')
   }
@@ -311,30 +312,35 @@ onUnmounted(() => {
 
     <!-- Docker Proxy Helper -->
     <Card v-if="applied" class="p-5 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 class="font-semibold text-base">其他 Docker 容器代理环境变量</h2>
-        </div>
-        <Button variant="outline" size="sm" :disabled="!proxyEnvSnippet" @click="copyEnv">
-          <Check v-if="copied" class="h-3.5 w-3.5 text-emerald-500" />
-          <Copy v-else class="h-3.5 w-3.5" />
-          一键复制
-        </Button>
-      </div>
+      <h2 class="font-semibold text-base">其他 Docker 容器代理环境变量</h2>
       <div class="space-y-1.5">
         <label for="proxy-host-ip" class="text-sm font-medium">宿主机 IP</label>
         <input id="proxy-host-ip" v-model.trim="hostIp" type="text" inputmode="decimal" autocomplete="off"
           :disabled="saving" :aria-invalid="invalidHost" placeholder="请输入 NAS 或宿主机的局域网 IPv4 地址"
           class="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm font-mono outline-none focus:ring-2 focus:ring-ring aria-invalid:border-destructive"
-          @input="copied = false" />
+          @input="copied = ''" />
         <p v-if="invalidHost" class="text-xs text-destructive" role="alert">请填写有效的局域网 IPv4 地址，不含协议和端口。</p>
         <p v-else-if="hostIp && hostIp !== applied.proxyHostIP" class="text-xs text-muted-foreground">点击「保存并应用」更新地址，无需重载内核。</p>
       </div>
       <p v-if="!applied.allowLan" class="text-sm text-muted-foreground">请先开启「允许局域网设备连接」并保存。</p>
       <p v-else-if="!hostIp || invalidHost" class="text-xs text-muted-foreground">填写宿主机 IP 后生成代理环境变量。</p>
       <p v-else-if="applied.legacyProxyAuth" class="text-sm text-muted-foreground">代理认证由配置文件管理，请使用配置中的凭据。</p>
-      <p v-else-if="!proxyEnvSnippet" class="text-sm text-destructive">代理凭据不可用，请先重新设置。</p>
-      <pre v-else class="rounded-lg border border-border bg-muted/40 p-3 text-xs font-mono whitespace-pre-wrap break-all">{{ proxyEnvSnippet }}</pre>
+      <p v-else-if="!proxyEnv" class="text-sm text-destructive">代理凭据不可用，请先重新设置。</p>
+      <div v-else class="divide-y divide-border rounded-lg border border-border bg-muted/30">
+        <div v-for="(value, name) in proxyEnv" :key="name"
+          class="grid gap-1 p-2 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-3">
+          <div v-for="(text, field) in { 变量名: name, 变量值: value }" :key="field"
+            class="flex min-w-0 items-center justify-between gap-2 px-1">
+            <code class="select-text break-all text-xs">{{ text }}</code>
+            <button type="button" class="shrink-0 rounded-md p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
+              :aria-label="'复制 ' + name + ' ' + field" :title="'复制' + field"
+              @click="copyEnv(name + ' ' + field, text)">
+              <Check v-if="copied === name + ' ' + field" class="h-4 w-4 text-emerald-500" />
+              <Copy v-else class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
     </Card>
       </div>
     </div>

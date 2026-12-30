@@ -209,7 +209,7 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
     browser.location.hostname = host
     await app.loadStatus(true)
     assert.equal(writes.length, 0)
-    assert.equal(env.proxyEnvironment(host, { allowLan: true, mixedPort: 7890 }), '')
+    assert.equal(env.proxyEnvironment(host, { allowLan: true, mixedPort: 7890 }), null)
   }
   for (const ip of [...ips, '10.23.45.67', '172.16.0.1', '172.31.255.254']) {
     browser.location.hostname = ip
@@ -219,20 +219,47 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
   }
   assert.deepEqual(writes, [[ips[0], true]])
   api.getSettingsEditor = async () => ({ mixedPort: 7890, proxyHostIP: savedIP, allowLan: true })
-  const settings = setup('Settings', 'hostIp, load, save, proxyAuth, proxyEnvSnippet')
+  const settings = setup('Settings', 'hostIp, load, save, proxyAuth, proxyEnv')
   await settings.load()
   settings.proxyAuth.value = { dirty: false, changes: () => ({}) }
   settings.hostIp.value = ips[1]
   await settings.save()
   assert.deepEqual(writes[1], [ips[1], undefined])
-  assert.ok(settings.proxyEnvSnippet.value.includes(ips[1]))
+  assert.ok(settings.proxyEnv.value.HTTP_PROXY.includes(ips[1]))
   const opts = { allowLan: true, mixedPort: 7890, proxyAuthEnabled: true, proxyUsername: 'nas', proxyPassword: 'demo@#:/%123' }
-  const lines = env.proxyEnvironment(ips[0], opts).split('\n')
-  for (const [i, name] of ['HTTPS_PROXY', 'HTTP_PROXY'].entries()) {
-    assert.equal(lines[i], name + '=http://nas:demo%40%23%3A%2F%25123@192.168.10.100:7890')
-  }
-  assert.equal(env.proxyEnvironment(ips[0], { ...opts, proxyPassword: '' }), '')
-  assert.equal(env.proxyEnvironment(ips[0], { ...opts, allowLan: false }), '')
-  assert.match(env.proxyEnvironment(ips[1], { ...opts, proxyAuthEnabled: false }), /^HTTPS_PROXY=http:\/\/172\.19\.0\.2:7890\n/)
+  const url = 'http://nas:demo%40%23%3A%2F%25123@192.168.10.100:7890'
+  assert.deepEqual(env.proxyEnvironment(ips[0], opts), {
+    HTTP_PROXY: url, HTTPS_PROXY: url,
+    NO_PROXY: 'localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12',
+  })
+  assert.equal(env.proxyEnvironment(ips[0], { ...opts, proxyPassword: '' }), null)
+  assert.equal(env.proxyEnvironment(ips[0], { ...opts, allowLan: false }), null)
+  assert.equal(env.proxyEnvironment(ips[1], { ...opts, proxyAuthEnabled: false }).HTTPS_PROXY, 'http://172.19.0.2:7890')
   console.log('宿主机地址首次自动保存、单独修改、跨域名保留、端口、凭据编码和免认证模板测试通过')
+}
+
+// LAN HTTP has no Clipboard API. Copy synchronously and clean up even on failure.
+{
+  const clipboard = {}, navigator = {}
+  let selected, removed = 0, allowed = true
+  const area = { style: {}, focus() {}, select() { selected = this.value }, remove() { removed++ } }
+  const document = {
+    createElement: () => area, body: { append() {} },
+    execCommand(action) { assert.equal(action, 'copy'); return allowed },
+  }
+  new Function('exports', 'navigator', 'document', 'HTMLElement', transpile(read('lib/clipboard.ts')))(
+    clipboard, navigator, document, class {})
+  const pending = clipboard.copyText('HTTP_PROXY')
+  assert.equal(selected, 'HTTP_PROXY')
+  await pending
+  navigator.clipboard = { async writeText() { throw Error('denied') } }
+  await clipboard.copyText('HTTPS_PROXY')
+  assert.equal(selected, 'HTTPS_PROXY')
+  allowed = false
+  await assert.rejects(clipboard.copyText('NO_PROXY'), /Copy failed/)
+  assert.equal(removed, 3)
+  navigator.clipboard.writeText = async text => { selected = text }
+  await clipboard.copyText('modern')
+  assert.equal(selected, 'modern')
+  assert.equal(removed, 3)
 }

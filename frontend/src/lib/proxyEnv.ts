@@ -8,14 +8,17 @@ export function isLanIPv4(host: string) {
 }
 
 export function proxyEnvironment(host: string, settings?: Settings & { proxyPassword?: string }) {
-  if (!isLanIPv4(host) || !settings?.allowLan || settings.legacyProxyAuth) return ''
+  if (!isLanIPv4(host) || !settings?.allowLan || settings.legacyProxyAuth) return null
   const { proxyAuthEnabled, proxyUsername, proxyPassword, mixedPort } = settings
   let auth = ''
   if (proxyAuthEnabled) {
-    if (!proxyUsername || !proxyPassword) return ''
+    if (!proxyUsername || !proxyPassword) return null
     auth = encodeURIComponent(proxyUsername) + ':' + encodeURIComponent(proxyPassword) + '@'
   }
   const url = 'http://' + auth + host + ':' + mixedPort
-  return 'HTTPS_PROXY=' + url + '\nHTTP_PROXY=' + url +
-    '\nNO_PROXY=localhost,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
+  return {
+    HTTP_PROXY: url,
+    HTTPS_PROXY: url,
+    NO_PROXY: 'localhost,127.0.0.1,::1,192.168.0.0/16,10.0.0.0/8,172.16.0.0/12',
+  }
 }
