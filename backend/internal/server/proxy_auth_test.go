@@ -146,25 +146,6 @@ func TestProxyAuthMihomo(t *testing.T) {
 	}
 	defer mgr.Stop()
 	s := New(st, mgr, testAccounts())
-	// Mihomo can open the controller before the mixed proxy listener.
-	wait := func() {
-		t.Helper()
-		for _, endpoint := range []string{addr, "127.0.0.1:7890"} {
-			deadline := time.Now().Add(15 * time.Second)
-			for {
-				c, err := net.DialTimeout("tcp", endpoint, time.Second)
-				if err == nil {
-					c.Close()
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("listener %s startup timeout: %v", endpoint, err)
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-		}
-	}
-	wait()
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Proxy-Authorization") != "" {
 			t.Error("unexpected proxy header")
@@ -172,15 +153,62 @@ func TestProxyAuthMihomo(t *testing.T) {
 		w.WriteHeader(204)
 	}))
 	defer target.Close()
-	check := func(scheme, pass string, want bool) {
-		t.Helper()
+	proxyClient := func(scheme, pass string) *http.Client {
 		u := &url.URL{Scheme: scheme, Host: "127.0.0.1:7890"}
 		if pass != "" {
 			u.User = url.UserPassword("clash", pass)
 		}
 		tr := &http.Transport{Proxy: http.ProxyURL(u), DisableKeepAlives: true}
-		defer tr.CloseIdleConnections()
-		res, err := (&http.Client{Transport: tr, Timeout: 4 * time.Second}).Get(target.URL)
+		return &http.Client{Transport: tr, Timeout: 4 * time.Second}
+	}
+	// Mihomo can accept TCP connections before it starts forwarding traffic.
+	// Retry only startup probes, never the authentication assertions below.
+	waitReady := func(phase, pass string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		client := proxyClient("http", pass)
+		client.Timeout = time.Second
+		defer client.CloseIdleConnections()
+		dialer := net.Dialer{Timeout: time.Second}
+		var last error
+		for attempt := 1; ; attempt++ {
+			conn, err := dialer.DialContext(ctx, "tcp", addr)
+			if err != nil {
+				last = fmt.Errorf("controller %s: %w", addr, err)
+			} else {
+				conn.Close()
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := client.Do(req)
+				if err != nil {
+					last = fmt.Errorf("HTTP proxy: %w", err)
+				} else {
+					res.Body.Close()
+					switch res.StatusCode {
+					case http.StatusNoContent:
+						return
+					case http.StatusBadGateway:
+						last = fmt.Errorf("HTTP proxy: %s", res.Status)
+					default:
+						t.Fatalf("%s: unexpected proxy response %s", phase, res.Status)
+					}
+				}
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s: proxy not ready after 15s (%d attempts, expected HTTP 204): %v", phase, attempt, last)
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}
+	check := func(scheme, pass string, want bool) {
+		t.Helper()
+		client := proxyClient(scheme, pass)
+		defer client.CloseIdleConnections()
+		res, err := client.Get(target.URL)
 		if err != nil {
 			if want || scheme == "http" {
 				t.Fatalf("%s request failed: %v", scheme, err)
@@ -202,6 +230,7 @@ func TestProxyAuthMihomo(t *testing.T) {
 	save := func(enabled bool, pass string) {
 		authCall(t, s, "PUT", "/api/settings", fmt.Sprintf(`{"mode":"direct","mixedPort":7890,"proxyAuthEnabled":%t,"proxyUsername":"clash","proxyPassword":%q}`, enabled, pass), 200)
 	}
+	waitReady("startup", "")
 	check("http", "", true)
 	const pass = "test@pwd12"
 	save(true, pass)
@@ -265,7 +294,7 @@ func TestProxyAuthMihomo(t *testing.T) {
 	if err = mgr.Restart(); err != nil {
 		t.Fatal(err)
 	}
-	wait()
+	waitReady("restart", "secondPwd1")
 	check("socks5", "secondPwd1", true)
 	save(false, "")
 	check("socks5", "", true)
