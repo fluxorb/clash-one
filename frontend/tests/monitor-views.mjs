@@ -186,12 +186,50 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
   assert.equal(app.activeTab.value, 'settings')
   await app.loadStatus(true)
   assert.equal(app.status.value.settings.proxyHostIP, undefined)
+  const welcome = component('App', {}, 'showTour, endTour, activeTab, tourStep')
+  welcome.activeTab.value = 'settings'
+  for (const [i, page] of ['overview', 'profiles', 'profiles', 'settings', 'overview'].entries()) {
+    welcome.showTour(i + 1)
+    assert.equal(welcome.activeTab.value, page)
+  }
+  welcome.showTour(4)
+  welcome.endTour()
+  assert.equal(welcome.activeTab.value, 'settings')
+  assert.equal(welcome.tourStep.value, 0)
+  welcome.showTour(1)
+  welcome.endTour(true)
+  assert.equal(welcome.activeTab.value, 'profiles')
+  const prefsTheme = new Map()
+  let mounted, onSystemChange
+  const scheme = { matches: true, addEventListener(name, cb) { onSystemChange = cb } }
+  const fakeDoc = { documentElement: { classList: { toggle() {} } }, querySelector: () => null }
+  const mockTheme = new Function('require', 'exports', 'window', 'localStorage', 'document',
+    transpile(parse(read('App.vue')).descriptor.scriptSetup.content) +
+    '\nreturn { theme, dark, selectTheme, toggleDark }')
+  function mountTheme() {
+    const state = mockTheme(key => key === 'vue' ? { ...imports.vue, onMounted(cb) { mounted = cb } } : imports[key] || {},
+      {}, { matchMedia: () => scheme, addEventListener() {} },
+      { getItem: k => prefsTheme.get(k), setItem: (k, v) => prefsTheme.set(k, v) }, fakeDoc)
+    mounted()
+    return state
+  }
+  const themeApp = mountTheme()
+  assert.equal(themeApp.dark.value, false)
+  themeApp.selectTheme('system')
+  assert.equal(themeApp.dark.value, true)
+  scheme.matches = false
+  onSystemChange()
+  assert.equal(themeApp.dark.value, false)
+  assert.equal(prefsTheme.get('mv_theme'), 'system')
+  themeApp.toggleDark()
+  assert.equal(mountTheme().dark.value, true)
+  console.log('默认浅色、跟随系统、快捷切换、主题记忆和引导导航通过')
   const auth = component('components/ProxyAuth', { saved: {} }, 'toggle, directory, disable')
   assert.equal(auth.directory.value, undefined)
   await auth.toggle()
   assert.equal(auth.directory.value.revision, 7)
   const editor = (options = {}) => component('components/ProxyEditor', { action: 'enable', directory, ...options },
-    'generate, save, draft, error, ip, port, account')
+    'generate, save, draft, error, ip, port, account, address, customPort')
   const user = editor()
   assert.equal(user.ip.value, host)
   assert.equal(user.port.value, 7890)
@@ -211,14 +249,13 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
     assert.equal(env.proxyParameters(invalid, 7890, user.draft), null)
   }
   for (const ip of ['172.19.0.2','10.23.45.67','172.16.0.1','172.31.255.254']) assert.ok(env.isLanIPv4(ip))
-  user.port.value = 65536
-  await user.save()
-  assert.equal(writes.length, 0)
-  user.port.value = 17890
+  assert.equal(user.address, false)
+  user.ip.value = ''
   await user.save()
   assert.deepEqual(events.pop(), ['saved', true])
   assert.equal(writes[0].revision, 7)
   assert.equal(writes[0].action, 'enable')
+  assert.equal('ip' in writes[0] || 'port' in writes[0], false)
   assert.equal(writes[0].user.password, user.draft.password)
   const config = env.proxyParameters(host, 17890, user.draft)
   const url = 'http://nas:demo%40%23%2F%25123@192.168.10.100:17890'
@@ -241,12 +278,31 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
   }
   const mapped = { ...guest, proxyHostIP: host, proxyHostConfirmed: true, proxyHostPort: 17890 }
   assert.equal(env.guestVariables(mapped, '10.0.0.1').HTTP_PROXY, 'http://' + host + ':17890')
-  const saved = { ...directory, saved: 1, port: 17890, ip: host, enabled: true, users: [{ id: 'first', enabled: true }] }
+  const saved = { ...directory, saved: 1, port: 17890, ip: host, confirmed: true, enabled: true, users: [{ id: 'first', enabled: true }] }
   // Exercise the shipped setup functions with fake users, including backtracking and normal use after onboarding.
-  const list = component('views/ProxyUsersView', { guide: true }, 'directory, guideUser, guideStep')
-  list.directory.value = { ...saved, users: [{ id: 'disabled', enabled: false }, ...saved.users] }
+  const list = component('views/ProxyUsersView', { guide: true }, 'directory, guideUser, guideStep, host')
+  list.directory.value = { ...saved, confirmed: false, users: [{ id: 'disabled', enabled: false }, ...saved.users] }
   assert.equal(list.guideStep.value, 2)
   assert.equal(list.guideUser.value.id, 'first')
+  assert.equal(list.host.value, '')
+  browser.location.hostname = '10.0.0.9'
+  list.directory.value = { ...list.directory.value, ip: '' }
+  assert.equal(list.guideStep.value, 3)
+  assert.equal(list.host.value, '10.0.0.9')
+  const autoDetails = component('components/ProxyDetails', { user: user.draft, directory: list.directory.value }, 'sections')
+  assert.equal(autoDetails.sections.value.基础连接参数.服务器IP, '10.0.0.9')
+  assert.equal(autoDetails.sections.value['Docker 容器环境变量'].HTTP_PROXY, url.replace(host, '10.0.0.9'))
+  assert.equal(list.directory.value.confirmed, false)
+  assert.equal(writes.length, 1)
+  list.directory.value.ip = host
+  list.directory.value.confirmed = true
+  assert.equal(list.host.value, host)
+  assert.deepEqual(autoDetails.sections.value, config)
+  for (const hostname of ['127.0.0.1', 'localhost', 'test.example', '8.8.8.8', '::1']) {
+    assert.equal(env.proxyHost(host, false, hostname), '')
+    assert.equal(env.proxyHost(host, true, hostname), host)
+  }
+  assert.equal(list.guideStep.value, 3)
   const detail = guide => component('components/ProxyDetails', { user: user.draft, directory: saved, guide },
     'step, tab, shown, move, select')
   const tour = detail(true)
@@ -319,8 +375,16 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
   console.log('流量图表与表格切换、占比、查询保留和存储异常测试通过')
   const address = editor({ directory: saved, action: 'address' })
   assert.equal(address.ip.value, host)
+  assert.equal(address.customPort.value, true)
+  assert.equal(editor({ action: 'address' }).customPort.value, false)
   address.ip.value = '10.1.1.2'
+  address.port.value = 65536
   await address.save()
+  assert.equal(writes.length, 1)
+  address.port.value = 17890
+  await address.save()
+  assert.equal(writes[1].port, 17890)
+  assert.equal(writes[1].customPort, true)
   assert.equal(writes[1].action, 'address')
   assert.equal(writes[1].user, undefined)
   const edit = editor({ directory: saved, user: user.draft, action: 'edit' })
@@ -329,18 +393,41 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
   auth.directory.value = saved
   await auth.disable()
   assert.equal(writes[2].action, 'disable')
-  api.proxyUsers = async () => ({ ...saved, enabled: false, confirmed: true, users: [] })
+  api.proxyUsers = async () => ({ ...saved, enabled: false, confirmed: false, users: [] })
   await auth.toggle()
   assert.equal(auth.directory.value, undefined)
   assert.equal(writes[3].action, 'enable')
-  assert.equal(writes[3].port, 17890)
+  assert.equal('ip' in writes[3] || 'port' in writes[3], false)
   assert.deepEqual(events.pop(), ['changed', false])
+  address.customPort.value = false
+  address.port.value = 0
+  await address.save()
+  assert.equal(writes[4].customPort, false)
+  assert.equal(writes[4].port, undefined)
+  assert.equal(env.guestVariables({ ...mapped, proxyHostPort: 0, mixedPort: 8888 }, host).HTTP_PROXY, 'http://' + host + ':8888')
   api.proxyUsers = async () => saved
   api.selfCheck = async id => { assert.equal(id, 'first'); return [{ ok: true }] }
   const test = component('components/ProxyCheck', {}, 'load, run, checks')
   await test.load()
   await test.run()
   assert.equal(test.checks.value[0].ok, true)
+  const template = name => parse(read(name + '.vue')).descriptor.template.content
+  const overview = template('views/OverviewView')
+  const users = template('views/ProxyUsersView')
+  assert.match(overview, /<header[^>]*>[\s\S]*?<ProxyCheckButton label="代理自检"[^>]*\/>[\s\S]*?<\/header>/)
+  assert.match(users, /<ProxyCheckButton [^>]*label="代理检测"[^>]*\/>\s*<Button [^>]*>.*添加用户/)
+  assert.doesNotMatch(template('components/NetworkChecks'), /代理自检|ProxyCheck/)
+  assert.match(template('components/ProxyCheckButton'), /<ProxyCheck v-if="open"/)
+  assert.equal(component('components/ProxyCheckButton', {}, 'open').open.value, false)
+  api.proxyUsers = async () => ({ ...saved, enabled: false, users: [] })
+  api.selfCheck = async id => { assert.equal(id, ''); throw Error('检测超时') }
+  const guestCheck = component('components/ProxyCheck', {}, 'load, run, checks, busy, error')
+  await guestCheck.load()
+  await guestCheck.run()
+  assert.equal(guestCheck.error.value, '检测超时')
+  assert.equal(guestCheck.busy.value, false)
+  assert.deepEqual(guestCheck.checks.value, [])
+  assert.match(template('views/SettingsView'), /<\/Card>\s*<GuestProxyEnv[^>]*\/>\s*<\/div>\s*<!--[\s\S]*?-->\s*<div[^>]*>\s*<AccountSettings/)
   console.log('代理认证开关、地址确认、账号编辑、凭据编码、环境变量和自检测试通过')
 }
 

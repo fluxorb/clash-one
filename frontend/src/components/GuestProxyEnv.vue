@@ -26,11 +26,11 @@ async function edit() {
 </script>
 
 <template>
-  <Card class="space-y-3 p-5">
+  <Card data-tour="docker" class="scroll-mb-5 space-y-3 p-5">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h2 class="font-semibold">其他 Docker 容器代理环境变量</h2>
       <Button v-if="saved.allowLan" size="sm" variant="outline" :disabled="disabled || loading" @click="edit">
-        {{ saved.proxyHostConfirmed ? '修改地址' : '设置地址' }}
+        {{ rows ? '修改地址' : '设置地址' }}
       </Button>
     </div>
     <p v-if="!saved.allowLan" class="text-sm text-muted-foreground">请先在「代理与网络」开启允许局域网设备连接并保存。</p>
@@ -38,7 +38,7 @@ async function edit() {
       <p class="text-xs leading-5 text-muted-foreground">在目标容器的环境变量中逐条添加，分别复制左侧变量名和右侧变量值。请核对 NAS 地址和映射端口。</p>
       <ProxyFields :rows="rows" copy-names />
     </template>
-    <p v-else class="text-sm text-muted-foreground">无法识别 NAS 地址，请点击「设置地址」填写局域网 IP 和映射端口。</p>
+    <p v-else class="text-sm text-muted-foreground">未识别到局域网地址，请点击「设置地址」填写宿主机 IP。</p>
     <ProxyEditor v-if="directory" :directory="directory" action="address" @close="directory = undefined"
       @saved="directory = undefined; emit('changed')" />
   </Card>

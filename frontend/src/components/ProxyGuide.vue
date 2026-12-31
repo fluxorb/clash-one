@@ -2,8 +2,8 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import ProxyGuideTip from './ProxyGuideTip.vue'
 
-const props = defineProps<{ step: 1 | 2 | 3 }>()
-defineEmits<{ back: []; next: [] }>()
+const props = defineProps<{ step: 1 | 2 | 3; needsAddress?: boolean }>()
+defineEmits<{ back: []; next: []; skip: [] }>()
 const anchor = ref<DOMRect>()
 const bubble = ref<HTMLElement>()
 const left = ref(0)
@@ -68,7 +68,7 @@ onBeforeUnmount(() => {
       :style="{ top: anchor.top - 5 + 'px', left: anchor.left - 5 + 'px', width: anchor.width + 10 + 'px', height: anchor.height + 10 + 'px', borderColor: 'var(--primary)', boxShadow: '0 0 0 200vmax rgb(0 0 0 / 60%)' }" />
     <div ref="bubble" class="fixed z-[91] w-80 max-w-[calc(100vw-24px)] max-h-[calc(100dvh-16px)] overflow-y-auto rounded-xl"
       :style="{ top: top + 'px', left: left + 'px', visibility: anchor ? 'visible' : 'hidden' }">
-      <ProxyGuideTip :step="step" @back="$emit('back')" @next="$emit('next')" />
+      <ProxyGuideTip :step="step" :needs-address="needsAddress" @skip="$emit('skip')" @back="$emit('back')" @next="$emit('next')" />
     </div>
   </Teleport>
 </template>

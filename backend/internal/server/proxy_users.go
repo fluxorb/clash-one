@@ -50,12 +50,13 @@ func (s *Server) handleProxyUsers(w http.ResponseWriter, r *http.Request) {
 }
 
 type userChange struct {
-	Action   string          `json:"action"`
-	Revision int             `json:"revision"`
-	User     store.ProxyUser `json:"user"`
-	IP       string          `json:"ip"`
-	Port     int             `json:"port"`
-	Takeover bool            `json:"takeover"`
+	Action     string          `json:"action"`
+	Revision   int             `json:"revision"`
+	User       store.ProxyUser `json:"user"`
+	IP         string          `json:"ip"`
+	Port       int             `json:"port"`
+	CustomPort *bool           `json:"customPort"`
+	Takeover   bool            `json:"takeover"`
 }
 
 func (c userChange) apply(cfg *store.Settings) error {
@@ -63,20 +64,25 @@ func (c userChange) apply(cfg *store.Settings) error {
 	if c.Action != "enable" && c.Action != "address" && !cfg.ProxyAuthEnabled {
 		return errors.New("请先开启代理认证")
 	}
-	if c.Action == "address" || c.Action == "enable" {
+	// An account-only enable must preserve the guest address, even when unconfirmed.
+	// Older clients also send an address on enable.
+	if c.Action == "address" || (c.Action == "enable" && (c.IP != "" || c.Port != 0 || c.CustomPort != nil)) {
 		if !validProxyHost(c.IP) {
 			return errors.New("请填写 NAS 的局域网 IPv4 地址")
 		}
-		if c.Port < 1 || c.Port > 65535 {
+		if c.CustomPort != nil && !*c.CustomPort {
+			c.Port = 0 // Resolve against the current mixed port when displaying connection details.
+		} else if c.Port < 1 || c.Port > 65535 {
 			return errors.New("代理端口须为 1 至 65535")
+		} else if c.CustomPort == nil && c.Port == cfg.MixedPort {
+			c.Port = 0 // Legacy clients inferred the mode by comparing the two ports.
 		}
 		cfg.ProxyHostIP, cfg.ProxyHostPort, cfg.ProxyHostConfirmed = c.IP, c.Port, true
-		if c.Port == cfg.MixedPort {
-			cfg.ProxyHostPort = 0
-		}
 		if c.Action == "address" {
 			return nil
 		}
+	}
+	if c.Action == "enable" {
 		if cfg.ProxyAuthEnabled {
 			return errors.New("认证已开启，请刷新页面")
 		}

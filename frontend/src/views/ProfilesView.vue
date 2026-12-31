@@ -517,7 +517,7 @@ onBeforeUnmount(() => {
       <div>
         <h1 class="text-2xl font-bold tracking-tight">配置管理</h1>
       </div>
-      <div class="flex flex-wrap items-center gap-2 max-md:grid max-md:w-full max-md:grid-cols-3 max-md:[&>button]:gap-1 max-md:[&>button]:px-1">
+      <div data-tour="import" class="flex flex-wrap items-center gap-2 max-md:grid max-md:w-full max-md:grid-cols-3 max-md:[&>button]:gap-1 max-md:[&>button]:px-1">
         <Button variant="outline" size="sm" :disabled="updatingAll" @click="handleRefreshAll">
           <RefreshCw :class="cn('h-4 w-4', updatingAll && 'animate-spin')" />
           全部更新

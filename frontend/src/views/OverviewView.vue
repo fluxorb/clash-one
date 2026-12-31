@@ -9,6 +9,7 @@ import Button from '@/components/ui/Button.vue'
 import Trend from '@/components/Trend.vue'
 import ResourceUpdates from '@/components/ResourceUpdates.vue'
 import NetworkChecks from '@/components/NetworkChecks.vue'
+import ProxyCheckButton from '@/components/ProxyCheckButton.vue'
 
 const props = defineProps<{ status: SystemStatus }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -129,9 +130,10 @@ const masked = computed(() => {
 
 <template>
   <div class="space-y-5">
-    <header class="flex flex-wrap items-center gap-3">
+    <header class="flex flex-wrap items-center gap-3 max-sm:grid max-sm:grid-cols-[1fr_auto]">
       <h1 class="text-2xl font-bold tracking-tight">总览</h1>
-      <span class="flex items-center gap-2 rounded-full border px-3 py-1 text-xs">
+      <ProxyCheckButton label="代理自检" data-tour="check" class="ml-auto sm:order-1" />
+      <span class="flex items-center gap-2 rounded-full border px-3 py-1 text-xs max-sm:col-span-2 max-sm:mr-auto">
         <span class="size-2 rounded-full" :class="status.mihomo.running ? 'bg-emerald-500' : 'bg-destructive'" />
         Mihomo · {{ status.mihomo.running ? '运行中' : '已停止' }} {{ status.mihomo.version }}
       </span>

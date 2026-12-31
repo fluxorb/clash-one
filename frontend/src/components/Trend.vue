@@ -44,7 +44,7 @@ function hover(e: PointerEvent) {
 }
 </script>
 <template>
-  <div class="relative my-4 pl-16 text-[10px] tabular-nums text-muted-foreground">
+  <div class="relative my-4 pl-16 text-[10px] dark:text-xs tabular-nums text-muted-foreground">
     <div class="absolute inset-y-0 left-0 flex h-[140px] flex-col justify-between">
       <span v-for="n in [4,3,2,1,0]" :key="n">{{ format(max*n/4) }}</span>
     </div>

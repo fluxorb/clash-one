@@ -2,12 +2,13 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Pencil, Plus, RefreshCw, Trash2, Server } from 'lucide-vue-next'
 import { api, type ProxyDirectory, type ProxyUser } from '@/lib/api'
-import { isLanIPv4 } from '@/lib/proxyEnv'
+import { proxyHost } from '@/lib/proxyEnv'
 import { formatBytes } from '@/lib/utils'
 import { toast } from '@/lib/toast'
 import ProxyGuide from '@/components/ProxyGuide.vue'
 import ProxyEditor from '@/components/ProxyEditor.vue'
 import ProxyDetails from '@/components/ProxyDetails.vue'
+import ProxyCheckButton from '@/components/ProxyCheckButton.vue'
 import Card from '@/components/ui/Card.vue'
 import Button from '@/components/ui/Button.vue'
 import Switch from '@/components/ui/Switch.vue'
@@ -15,25 +16,20 @@ import Dialog from '@/components/ui/Dialog.vue'
 
 const props = defineProps<{ guide?: boolean }>()
 const emit = defineEmits<{ changed: []; finish: []; back: [] }>()
-const guideStep = ref<2 | 3>(2)
 const directory = ref<ProxyDirectory>()
+const host = computed(() => proxyHost(directory.value?.ip, directory.value?.confirmed, window.location.hostname))
+const guideStep = computed(() => host.value ? 3 : 2)
 const guideUser = computed(() => props.guide ? directory.value?.users.find(user => user.enabled) : undefined)
 const error = ref('')
 const busy = ref(false)
 const modal = ref<'address' | 'create' | 'edit' | 'details' | 'delete'>()
 const selected = ref<ProxyUser>()
-const detected = isLanIPv4(window.location.hostname) ? window.location.hostname : ''
-const suggestion = ref('')
-const ignoreKey = computed(() => 'proxy-host-ignore:' + directory.value?.ip + ':' + detected)
-const ignored = ref(false)
-const mismatch = computed(() => directory.value?.confirmed && detected && detected !== directory.value.ip && !ignored.value)
 const days = computed(() => Math.min(7, directory.value?.traffic.retentionDays ?? 7))
 let timer: number
 
 function close() {
   modal.value = undefined
   selected.value = undefined
-  suggestion.value = ''
 }
 async function load() {
   if (busy.value || modal.value) return
@@ -43,19 +39,14 @@ async function load() {
     if (!result.enabled) { directory.value = undefined; emit('finish'); emit('changed'); return }
     directory.value = result
     if (props.guide && !guideUser.value) emit('finish')
-    ignored.value = localStorage.getItem(ignoreKey.value) === 'yes'
     error.value = ''
   } catch (e: any) { error.value = e.message; emit('finish') }
   finally { busy.value = false }
 }
-function keep() {
-  ignored.value = true
-  localStorage.setItem(ignoreKey.value, 'yes')
-}
-function saved() {
+async function saved() {
   close()
   emit('changed')
-  void load()
+  await load()
 }
 async function openUser(id: string, action: 'edit' | 'details') {
   if (busy.value) return
@@ -88,8 +79,9 @@ onUnmounted(() => window.clearInterval(timer))
   <div class="space-y-5">
     <header class="flex flex-wrap items-center justify-between gap-3">
       <h1 class="text-2xl font-bold tracking-tight">代理用户</h1>
-      <div class="flex gap-2">
+      <div class="ml-auto flex flex-wrap items-center gap-2">
         <Button variant="outline" size="icon" :disabled="busy" aria-label="刷新用户" @click="load"><RefreshCw class="size-4" :class="{ 'animate-spin': busy }" /></Button>
+        <ProxyCheckButton v-if="directory" label="代理检测" :disabled="guide" />
         <Button v-if="directory" size="sm" :disabled="busy" @click="modal = 'create'"><Plus class="size-4" />添加用户</Button>
       </div>
     </header>
@@ -99,15 +91,11 @@ onUnmounted(() => window.clearInterval(timer))
         <div class="flex flex-wrap items-center gap-3">
           <Server class="size-5 text-primary" />
           <h2 class="text-sm font-medium">代理服务器</h2>
-          <code class="mr-auto text-sm">{{ directory.ip ? directory.ip + ':' + (directory.port || directory.mixedPort) : '待设置' }}</code>
-          <Button variant="outline" size="sm" :disabled="busy || guide" @click="modal = 'address'"><Pencil class="size-3.5" />{{ directory.confirmed ? '修改地址' : '确认地址' }}</Button>
+          <code class="mr-auto text-sm">{{ host ? host + ':' + (directory.port || directory.mixedPort) : '待设置' }}</code>
+          <Button variant="outline" size="sm" :disabled="busy" @click="modal = 'address'"><Pencil class="size-3.5" />{{ host ? '修改地址' : '设置地址' }}</Button>
         </div>
-        <p v-if="!directory.confirmed" class="text-xs text-muted-foreground">原有账号仍可使用。请确认 NAS 地址和端口后再复制连接配置。</p>
-        <div v-if="mismatch && !guide" class="flex flex-wrap items-center gap-2 text-sm">
-          <span class="mr-auto">当前访问地址为 {{ detected }}，是否更新代理服务器地址？</span>
-          <Button size="sm" variant="ghost" @click="keep">保持原地址</Button>
-          <Button size="sm" variant="outline" :disabled="busy" @click="suggestion = detected; modal = 'address'">更新地址</Button>
-        </div>
+        <p v-if="!host" class="text-xs text-muted-foreground">未识别到局域网地址，请设置宿主机 IP 后再复制连接配置。</p>
+        <p v-else-if="!directory.confirmed" class="text-xs text-muted-foreground">已自动使用当前访问地址。Docker 映射端口不同时，可在「修改地址」中自定义。</p>
         <p v-if="!directory.allowLan" class="text-sm text-amber-600">局域网访问未开启，请在「设置」中允许局域网设备连接。</p>
         <p v-if="directory.broken" class="text-sm text-destructive">凭据不可用，代理已暂停。请恢复原凭据文件，或添加新用户重设认证。</p>
       </Card>
@@ -138,10 +126,11 @@ onUnmounted(() => window.clearInterval(timer))
           </table>
         </div>
       </Card>
-      <ProxyGuide v-if="guideUser && !modal" :key="guideStep" :step="guideStep"
-        @next="guideStep = 3" @back="guideStep === 2 ? emit('back') : guideStep = 2" />
+      <ProxyGuide v-if="guideUser && !modal && !busy" :key="guideStep" :step="guideStep"
+        :needs-address="!host" @skip="emit('finish')"
+        @next="modal = 'address'" @back="emit('back')" />
       <ProxyDetails v-if="modal === 'details' && selected" :directory="directory" :user="selected" :guide="!!guideUser"
-        @finish="close(); emit('finish')" @close="close" />
+        @address="selected = undefined; modal = 'address'" @finish="close(); emit('finish')" @close="close" />
       <Dialog v-else-if="modal === 'delete' && selected" :open="true" class="max-w-sm" title="删除代理用户？" @update:open="close">
         <p class="break-all text-sm">删除后，{{ selected.username }} 将无法再建立新的代理连接，重建同名账号不会继承历史流量。</p>
         <div class="mt-4 flex justify-end gap-2">
@@ -150,7 +139,7 @@ onUnmounted(() => window.clearInterval(timer))
         </div>
       </Dialog>
       <ProxyEditor v-else-if="modal === 'address' || modal === 'create' || modal === 'edit'" :action="modal" :directory="directory"
-        :user="selected" :suggestion="suggestion" @close="close" @saved="saved" />
+        :user="selected" @close="close" @saved="saved" />
     </template>
   </div>
 </template>

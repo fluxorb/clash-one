@@ -5,6 +5,7 @@ import { stopMonitoring } from '@/lib/live'
 import { Toaster } from 'vue-sonner'
 import { toast } from '@/lib/toast'
 import Sidebar, { type NavTab } from '@/components/layout/Sidebar.vue'
+import WelcomeTour from '@/components/WelcomeTour.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import OverviewView from '@/views/OverviewView.vue'
@@ -20,6 +21,10 @@ const activeTab = ref<NavTab>('overview')
 const status = ref<SystemStatus | null>(null)
 const guiding = ref(false)
 const dark = ref(false)
+const theme = ref<'light' | 'dark' | 'system'>('light')
+let systemTheme: MediaQueryList | undefined
+const tourStep = ref(0)
+let returnTab: NavTab = 'profiles'
 const authenticated = ref(false)
 const ready = ref(false)
 const setup = ref(false)
@@ -41,15 +46,32 @@ function clearFieldErrors() {
   fieldErrors.confirmation = ''
 }
 
-function applyTheme(isDark: boolean) {
+function applyTheme() {
+  const isDark = theme.value === 'dark' || (theme.value === 'system' && !!systemTheme?.matches)
   dark.value = isDark
   document.documentElement.classList.toggle('dark', isDark)
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark ? '#0f1218' : '#f9fafb')
-  localStorage.setItem('mv_theme', isDark ? 'dark' : 'light')
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark ? '#0f141c' : '#f9fafb')
+}
+
+function selectTheme(mode: typeof theme.value) {
+  theme.value = mode
+  applyTheme()
+  try { localStorage.setItem('mv_theme', mode) } catch { /* 当前会话仍可切换 */ }
 }
 
 function toggleDark() {
-  applyTheme(!dark.value)
+  selectTheme(dark.value ? 'light' : 'dark')
+}
+
+function showTour(step: number) {
+  if (!tourStep.value) returnTab = activeTab.value
+  tourStep.value = step
+  activeTab.value = step === 1 || step === 5 ? 'overview' : step === 4 ? 'settings' : 'profiles'
+}
+
+function endTour(start = false) {
+  tourStep.value = 0
+  activeTab.value = start ? 'profiles' : returnTab
 }
 
 async function loadStatus(initial = false) {
@@ -117,6 +139,7 @@ async function handleLogin() {
     await loadStatus(true)
     authenticated.value = true
     toast.success(setup.value ? '管理员已创建' : '登录成功')
+    if (setup.value && status.value) showTour(1)
     setup.value = false
     password.value = confirmation.value = ''
   } catch (e: any) {
@@ -127,6 +150,7 @@ async function handleLogin() {
 function expire() {
   if (!authenticated.value) return
   stopMonitoring()
+  tourStep.value = 0
   guiding.value = false
   status.value = null
   authenticated.value = false
@@ -142,13 +166,18 @@ async function handleLogout() {
 }
 
 onMounted(() => {
-  const saved = localStorage.getItem('mv_theme')
-  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
-  applyTheme(saved ? saved === 'dark' : prefersDark)
+  systemTheme = window.matchMedia('(prefers-color-scheme: dark)')
+  try {
+    const saved = localStorage.getItem('mv_theme')
+    if (saved === 'dark' || saved === 'system') theme.value = saved
+  } catch { /* 默认浅色 */ }
+  applyTheme()
+  systemTheme.addEventListener('change', applyTheme)
   window.addEventListener('session-expired', expire)
   initAuth()
 })
 onUnmounted(stopMonitoring)
+onUnmounted(() => systemTheme?.removeEventListener('change', applyTheme))
 onUnmounted(() => window.removeEventListener('session-expired', expire))
 </script>
 
@@ -216,9 +245,12 @@ onUnmounted(() => window.removeEventListener('session-expired', expire))
         <ConnectionsView v-else-if="activeTab === 'connections'" />
         <RulesView v-else-if="activeTab === 'rules'" />
         <LogsView v-else-if="activeTab === 'logs'" />
-        <SettingsView v-else-if="activeTab === 'settings'" :status="status" @changed="loadStatus" @guide="startGuide" />
+        <SettingsView v-else-if="activeTab === 'settings'" :status="status" :theme="theme"
+          @theme="selectTheme" @tour="showTour(1)" @changed="loadStatus" @guide="startGuide" />
       </div>
     </main>
+    <WelcomeTour v-if="tourStep" :key="tourStep" :step="tourStep" :configured="!!status?.profileCount"
+      @move="showTour" @exit="endTour" />
   </div>
 </template>
 

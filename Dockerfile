@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.19
 # Stage 1: Build Vue 3 + Tailwind frontend (runs natively on build host for fast multi-arch builds)
-FROM --platform=$BUILDPLATFORM node:22-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:24-alpine AS frontend-builder
 WORKDIR /src/frontend
 COPY frontend/package*.json ./
 RUN npm ci
@@ -37,7 +37,7 @@ COPY --from=resources --chmod=0755 /out/mihomo /mihomo
 COPY --from=resources /out/geo-backup.tar.gz /opt/clash-one/geo-backup.tar.gz
 VOLUME ["/config"]
 LABEL org.opencontainers.image.title="Clash One" \
-      org.opencontainers.image.version="v1.8.1" \
+      org.opencontainers.image.version="v1.8.2" \
       org.opencontainers.image.source="https://github.com/fluxorb/clash-one" \
       org.opencontainers.image.description="All-in-one Docker/NAS Web dashboard & local subscription manager powered by Mihomo" \
       org.opencontainers.image.licenses="GPL-3.0"

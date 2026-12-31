@@ -212,6 +212,7 @@ export type UserChange = {
   action: 'enable' | 'disable' | 'address' | 'create' | 'edit' | 'toggle' | 'delete'
   ip?: string
   port?: number
+  customPort?: boolean
   takeover?: boolean
   user?: Partial<ProxyUser>
 }

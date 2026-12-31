@@ -7,6 +7,12 @@ export function isLanIPv4(host: string) {
   return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
 }
 
+// A LAN address belongs to this browser visit. Never persist it as a manual override.
+export function proxyHost(ip: string | undefined, confirmed: boolean | undefined, hostname: string) {
+  if (confirmed) return ip && isLanIPv4(ip) ? ip : ''
+  return isLanIPv4(hostname) ? hostname : ''
+}
+
 export function proxyParameters(host: string, port: number, user: ProxyUser) {
   if (!isLanIPv4(host) || !user.username || !user.password || !Number.isInteger(port) || port < 1 || port > 65535) return null
   const server = host + ':' + port
@@ -29,8 +35,8 @@ function dockerVariables(http: string) {
 
 export function guestVariables(settings: Settings, hostname: string) {
   if (settings.proxyAuthEnabled || settings.legacyProxyAuth || !settings.allowLan) return null
-  const host = settings.proxyHostConfirmed ? settings.proxyHostIP : isLanIPv4(hostname) ? hostname : settings.proxyHostIP
+  const host = proxyHost(settings.proxyHostIP, settings.proxyHostConfirmed, hostname)
   const port = settings.proxyHostPort || settings.mixedPort
-  if (!host || !isLanIPv4(host) || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null
   return dockerVariables('http://' + host + ':' + port)
 }

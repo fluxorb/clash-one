@@ -10,6 +10,8 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-action: var(--action);
+  --color-danger-action: var(--danger-action);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -36,6 +38,8 @@
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0.015 260);
   --primary: oklch(0.546 0.215 262.88);
+  --action: var(--primary);
+  --danger-action: var(--destructive);
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.955 0.008 260);
   --secondary-foreground: oklch(0.205 0.015 260);
@@ -52,25 +56,39 @@
 }
 
 .dark {
-  --background: oklch(0.145 0.012 260);
-  --foreground: oklch(0.965 0.005 260);
-  --card: oklch(0.185 0.014 260);
-  --card-foreground: oklch(0.965 0.005 260);
-  --popover: oklch(0.185 0.014 260);
-  --popover-foreground: oklch(0.965 0.005 260);
-  --primary: oklch(0.623 0.214 259.815);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.245 0.016 260);
-  --secondary-foreground: oklch(0.965 0.005 260);
-  --muted: oklch(0.235 0.014 260);
-  --muted-foreground: oklch(0.68 0.015 260);
-  --accent: oklch(0.255 0.025 262);
-  --accent-foreground: oklch(0.965 0.005 260);
-  --destructive: oklch(0.52 0.21 25);
-  --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.28 0.015 260);
-  --input: oklch(0.28 0.015 260);
-  --ring: oklch(0.623 0.214 259.815);
+  color-scheme: dark;
+  --background: #0f141c;
+  --foreground: #f0f4fa;
+  --card: #19212d;
+  --card-foreground: var(--foreground);
+  --popover: #222d3c;
+  --popover-foreground: var(--foreground);
+  --secondary: #2c394b;
+  --secondary-foreground: var(--foreground);
+  --muted: #253142;
+  --muted-foreground: #bdc9da;
+  --accent: #314158;
+  --accent-foreground: var(--foreground);
+  --border: #405067;
+  --input: #7589a4;
+
+  /* Keep colored text bright and white-label button backgrounds darker. */
+  --primary: #99c6ff;
+  --action: #285ed0;
+  --primary-foreground: #ffffff;
+  --destructive: #ff9b9f;
+  --danger-action: #b52e42;
+  --destructive-foreground: #ffffff;
+  --ring: var(--primary);
+  --color-blue-500: #85bbff;
+  --color-emerald-600: #63dfb1;
+  --color-amber-600: #ffcb70;
+  --color-red-500: var(--destructive);
+}
+
+.dark :is(input, textarea)::placeholder {
+  color: #a2b2c8;
+  opacity: 1;
 }
 
 * {

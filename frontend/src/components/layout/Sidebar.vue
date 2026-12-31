@@ -108,6 +108,7 @@ watch(() => !showTraffic.value || props.activeTab === 'overview', (hidden, _, cl
       <button
         v-for="item in navItems.filter(item => item.id !== 'users' || status?.settings.proxyAuthEnabled)"
         :data-guide-target="item.id === 'users' ? 1 : undefined"
+        :data-tour="'nav-' + item.id"
         :aria-describedby="guide && item.id === 'users' ? 'proxy-guide' : undefined"
         :key="item.id" :aria-current="activeTab === item.id ? 'page' : undefined"
         type="button"
@@ -115,7 +116,7 @@ watch(() => !showTraffic.value || props.activeTab === 'overview', (hidden, _, cl
         :class="cn(
           'flex shrink-0 cursor-pointer items-center justify-between rounded-full px-3 py-2.5 text-sm font-medium whitespace-nowrap transition-colors active:scale-[0.98] md:rounded-lg',
           activeTab === item.id
-            ? 'bg-primary/10 text-primary ring-1 ring-primary/20 ring-inset dark:max-md:text-blue-400 md:bg-primary md:text-primary-foreground md:shadow-xs md:ring-0'
+            ? 'bg-primary/10 text-primary ring-1 ring-primary/20 ring-inset md:bg-action md:text-primary-foreground md:shadow-xs md:ring-0'
             : 'text-muted-foreground hover:bg-accent hover:text-foreground'
         )"
       >
@@ -127,7 +128,7 @@ watch(() => !showTraffic.value || props.activeTab === 'overview', (hidden, _, cl
           v-if="item.id === 'profiles' && status?.profileCount"
           :class="cn(
             'hidden md:inline rounded-full px-1.5 py-0.5 text-[11px] leading-none tabular-nums',
-            activeTab === item.id ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted text-muted-foreground'
+            activeTab === item.id ? 'bg-primary-foreground/20 text-primary-foreground dark:bg-black/20' : 'bg-muted text-muted-foreground'
           )"
         >
           {{ status.profileCount }}

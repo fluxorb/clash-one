@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { toast } from '@/lib/toast'
-import { ChevronDown, Info, Loader2, RefreshCw, RotateCcw, Save } from 'lucide-vue-next'
+import { ChevronDown, CircleHelp, Info, Loader2, Monitor, Moon, RefreshCw, RotateCcw, Save, Sun } from 'lucide-vue-next'
 import GuestProxyEnv from '@/components/GuestProxyEnv.vue'
 import ProxyAuth from '@/components/ProxyAuth.vue'
 import TrafficSettings from '@/components/TrafficSettings.vue'
@@ -13,8 +13,14 @@ import Badge from '@/components/ui/Badge.vue'
 import Switch from '@/components/ui/Switch.vue'
 import { api, type Settings, type SystemStatus } from '@/lib/api'
 
-const props = defineProps<{ status?: SystemStatus | null }>()
-const emit = defineEmits<{ (e: 'changed'): void; (e: 'guide'): void }>()
+type Theme = 'light' | 'dark' | 'system'
+const props = defineProps<{ status?: SystemStatus | null; theme: Theme }>()
+const emit = defineEmits<{ changed: []; guide: []; tour: []; theme: [mode: Theme] }>()
+const themes = [
+  { mode: 'light', label: '浅色', icon: Sun },
+  { mode: 'dark', label: '深色', icon: Moon },
+  { mode: 'system', label: '跟随系统', icon: Monitor },
+] as const
 
 const saving = ref(false)
 const reloading = ref(false)
@@ -132,6 +138,7 @@ async function restartCore() {
 }
 
 function onKeydown(e: KeyboardEvent) {
+  if (document.querySelector('dialog[open]')) return
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     e.preventDefault()
     if (!saving.value && !maintaining.value) void save()
@@ -170,7 +177,7 @@ onUnmounted(() => {
     </div>
 
     <div class="grid grid-cols-1 gap-5 xl:grid-cols-2 xl:items-start">
-      <!-- Network Settings -->
+      <div class="min-w-0 space-y-5">
       <Card class="p-5 space-y-4">
       <h2 class="font-semibold text-base">代理与网络</h2>
       <div class="grid gap-4 sm:grid-cols-2">
@@ -225,12 +232,32 @@ onUnmounted(() => {
       </div>
     </Card>
 
-      <!-- Right Column: Account, Core, Updates -->
-      <div class="min-w-0 space-y-5">
-        <!-- Account & Password -->
         <GuestProxyEnv v-if="applied && !applied.proxyAuthEnabled && !applied.legacyProxyAuth" :saved="applied"
           :disabled="saving || maintaining || hasUnsavedChanges" @changed="authChanged" />
+      </div>
+
+      <!-- Right Column: Account, Core, Updates -->
+      <div class="min-w-0 space-y-5">
         <AccountSettings />
+        <Card class="space-y-4 p-5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-sm font-semibold">外观设置</h2>
+            <div role="group" aria-label="主题模式" class="flex rounded-lg bg-muted p-1">
+              <button v-for="item in themes" :key="item.mode" type="button"
+                class="flex cursor-pointer items-center gap-1 rounded-md px-2 py-2 text-xs font-medium sm:px-3"
+                :class="theme === item.mode ? 'bg-card text-primary shadow-sm' : 'text-muted-foreground hover:text-foreground'"
+                :aria-pressed="theme === item.mode" @click="emit('theme', item.mode)">
+                <component :is="item.icon" class="size-4" />{{ item.label }}
+              </button>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+            <span class="text-sm">新手引导</span>
+            <Button size="sm" variant="outline" :disabled="!status || hasUnsavedChanges || saving || maintaining || restarting || reloading"
+              @click="emit('tour')"><CircleHelp class="size-4" />重新查看引导</Button>
+          </div>
+          <p v-if="hasUnsavedChanges" class="text-xs text-muted-foreground">请先保存网络设置，再查看引导。</p>
+        </Card>
         <TrafficSettings />
 
         <!-- Core Maintenance & Version Info -->

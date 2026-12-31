@@ -321,12 +321,12 @@ onMounted(loadProxies)
               </div>
               <span
                 v-if="g.now === nodeName"
-                class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground"
+                class="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-action text-primary-foreground"
               >
                 <Check class="h-2.5 w-2.5 stroke-[3]" />
               </span>
             </div>
-            <div class="mt-1 md:mt-2.5 flex items-center justify-between text-[11px]">
+            <div class="mt-1 md:mt-2.5 flex items-center justify-between text-[11px] dark:text-xs">
               <span class="truncate uppercase text-muted-foreground font-mono">
                 {{ proxiesMap[nodeName]?.type || 'Node' }}
               </span>

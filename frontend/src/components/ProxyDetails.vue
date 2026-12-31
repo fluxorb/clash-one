@@ -3,14 +3,18 @@ import { computed, ref, watch } from 'vue'
 import ProxyGuideTip from './ProxyGuideTip.vue'
 import ProxyFields from './ProxyFields.vue'
 import { type ProxyUser, type ProxyDirectory } from '@/lib/api'
-import { proxyParameters } from '@/lib/proxyEnv'
+import { proxyHost, proxyParameters } from '@/lib/proxyEnv'
 import Dialog from './ui/Dialog.vue'
+import Button from './ui/Button.vue'
 import TrafficDetail from './TrafficDetail.vue'
 
 const props = defineProps<{ user: ProxyUser; directory: ProxyDirectory; guide?: boolean }>()
-const emit = defineEmits<{ close: []; finish: [] }>()
+const emit = defineEmits<{ close: []; finish: []; address: [] }>()
 const tab = ref('连接配置')
-const sections = computed(() => proxyParameters(props.directory.ip, props.directory.port || props.directory.mixedPort, props.user))
+const sections = computed(() => {
+  const { ip, confirmed, port, mixedPort } = props.directory
+  return proxyParameters(proxyHost(ip, confirmed, window.location.hostname), port || mixedPort, props.user)
+})
 // The tab click belongs to step 6. Only a real click opens the traffic view.
 const order = [4, 5, 6, 'traffic', 7] as const
 const step = ref<typeof order[number]>(4)
@@ -56,7 +60,10 @@ watch(step, () => {
     <div v-if="tab === '连接配置'" class="space-y-4" :inert="guide && step === 'traffic'">
       <p v-if="!user.enabled" class="text-sm text-amber-600">该用户已停用。</p>
       <p v-if="!directory.allowLan" class="text-sm text-amber-600">未开启允许局域网设备连接，其他容器可能无法访问。</p>
-      <p v-if="!directory.confirmed || !sections" class="text-sm">请先在代理用户页确认代理服务器地址。</p>
+      <div v-if="!sections" class="flex flex-wrap items-center justify-between gap-3 text-sm">
+        <p>设置代理服务器地址后即可复制连接配置。</p>
+        <Button size="sm" variant="outline" @click="emit('address')">设置地址</Button>
+      </div>
       <template v-else>
         <section v-for="(rows, title) in shown" :key="title" :class="{ 'guide-focus rounded-lg p-3': guide && step !== 'traffic' }">
           <h3 class="mb-2 text-sm font-semibold">{{ title }}</h3>

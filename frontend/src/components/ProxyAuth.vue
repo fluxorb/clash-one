@@ -18,10 +18,8 @@ async function toggle() {
   try {
     const current = await api.proxyUsers()
     if (current.enabled !== !!props.saved.proxyAuthEnabled) emit('changed')
-    else if (!current.enabled && current.confirmed && current.saved && !current.broken) {
-      const result = await api.changeUsers(current.revision, {
-        action: 'enable', ip: current.ip, port: current.port || current.mixedPort,
-      })
+    else if (!current.enabled && current.saved && !current.broken && !current.legacy) {
+      const result = await api.changeUsers(current.revision, { action: 'enable' })
       toast.success('已恢复代理用户认证')
       changed(result.firstActivation)
     } else directory.value = current
@@ -47,7 +45,8 @@ async function disable() {
 </script>
 
 <template>
-  <div class="flex items-center justify-between gap-4 rounded-lg border border-border p-3">
+  <div :data-tour="saved.proxyAuthEnabled ? 'users' : saved.legacyProxyAuth ? 'legacy' : undefined"
+    class="flex items-center justify-between gap-4 rounded-lg border border-border p-3">
     <div>
       <div class="text-sm font-medium">代理用户认证</div>
       <p class="mt-1 text-xs text-muted-foreground">

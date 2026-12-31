@@ -265,6 +265,45 @@ func checkUserMetadata(t *testing.T, s *Server) {
 	userPatch(t, s, `"action":"delete","user":{"id":"`+id+`"}`, 200)
 }
 
+func TestProxyUsersOptionalAddress(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(st, mihomo.NewManager("", dir, "127.0.0.1:1"), testAccounts())
+	s.applyConfig = func(_ context.Context, _ []byte, _ bool, commit func() error) error { return commit() }
+	const start = `"action":"enable","user":{"username":"mp","password":"example1234","enabled":true}`
+	userPatch(t, s, `"action":"enable"`, 400)
+	if !strings.Contains(userPatch(t, s, start, 200), `"firstActivation":true`) {
+		t.Fatal("first activation not reported")
+	}
+	cfg := st.GetSettings()
+	if !cfg.ProxyAuthEnabled || cfg.ProxyHostConfirmed || cfg.ProxyHostIP != "" || cfg.ProxyHostPort != 0 {
+		t.Fatal("activation should not set an address")
+	}
+	userPatch(t, s, `"action":"disable"`, 200)
+	userPatch(t, s, `"action":"enable"`, 200)
+	const addr = `"action":"address","ip":"192.168.1.20",`
+	userPatch(t, s, addr+`"customPort":true,"port":0`, 400)
+	userPatch(t, s, addr+`"customPort":true,"port":65536`, 400)
+	userPatch(t, s, addr+`"customPort":true,"port":7890`, 200)
+	authCall(t, s, "PUT", "/api/settings", `{"mixedPort":8890,"allowLan":true}`, 200)
+	if st.GetSettings().ProxyHostPort != 7890 {
+		t.Fatal("explicit mapping should remain fixed even when initially equal to the mixed port")
+	}
+	userPatch(t, s, addr+`"customPort":false`, 200)
+	authCall(t, s, "PUT", "/api/settings", `{"mixedPort":9890,"allowLan":true}`, 200)
+	reopened, err := store.New(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = reopened.GetSettings()
+	if !cfg.ProxyHostConfirmed || cfg.ProxyHostPort != 0 || cfg.MixedPort != 9890 || !cfg.ProxyAuthEnabled {
+		t.Fatal("follow mode not preserved after a mixed port change and restart")
+	}
+}
+
 func TestFirstActivationAfterGuestAddress(t *testing.T) {
 	dir := t.TempDir()
 	st, err := store.New(dir)
@@ -288,7 +327,7 @@ func TestFirstActivationAfterGuestAddress(t *testing.T) {
 		t.Fatal("guest address changed auth")
 	}
 	s.applyConfig = func(_ context.Context, _ []byte, _ bool, commit func() error) error { return commit() }
-	enable := `"action":"enable",` + addr
+	enable := `"action":"enable"`
 	if !strings.Contains(userPatch(t, s, enable+`,"user":{"username":"mp","password":"example1234","enabled":true}`, 200), `"firstActivation":true`) {
 		t.Fatal("address consumed guide")
 	}
@@ -296,6 +335,9 @@ func TestFirstActivationAfterGuestAddress(t *testing.T) {
 	userPatch(t, s, `"action":"address",`+addr, 200)
 	if !strings.Contains(userPatch(t, s, enable, 200), `"firstActivation":false`) {
 		t.Fatal("repeated guide")
+	}
+	if cfg := s.store.GetSettings(); cfg.ProxyHostIP != "192.168.1.21" || cfg.ProxyHostPort != 27890 || !cfg.ProxyHostConfirmed {
+		t.Fatal("account-only enable changed existing mapping")
 	}
 }
 
