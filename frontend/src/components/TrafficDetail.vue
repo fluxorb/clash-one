@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useTrafficPage } from '@/lib/useTrafficPage'
 import { computed, ref } from 'vue'
-import { ChevronLeft, ChevronRight, Search } from 'lucide-vue-next'
+import { ChartBar, ChevronLeft, ChevronRight, Search, Table2 } from 'lucide-vue-next'
 import { api } from '@/lib/api'
 import { formatBytes } from '@/lib/utils'
 import Button from '@/components/ui/Button.vue'
@@ -14,10 +14,40 @@ const { data, failed, loading, load } = useTrafficPage(period, order,
   page => api.trafficDetail('user', props.id, period.value, order.value, search.value, page), search)
 const total = computed(() => data.value ? data.value.up + data.value.down : 0)
 const missing = computed(() => total.value - (data.value?.linked ?? 0))
+const viewKey = 'clash-one.traffic-detail-view'
+const views = [
+  { id: 'chart', label: '图表', icon: ChartBar },
+  { id: 'table', label: '表格', icon: Table2 },
+] as const
+type View = typeof views[number]['id']
+const view = ref<View>('chart')
+try {
+  if (localStorage.getItem(viewKey) === 'table') view.value = 'table'
+} catch { /* 浏览器禁用存储时使用默认视图 */ }
+
+function selectView(mode: View) {
+  view.value = mode
+  try { localStorage.setItem(viewKey, mode) } catch { /* 仅在当前弹窗内生效 */ }
+}
+
+function share(bytes: number) {
+  return total.value > 0 ? Math.min(100, Math.max(0, bytes / total.value * 100)) : 0
+}
 </script>
 
 <template>
   <div class="space-y-4 text-sm">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h3 class="font-semibold">访问域名与目标 IP</h3>
+      <div role="group" aria-label="流量显示方式" class="flex rounded-lg bg-muted p-1">
+        <button v-for="mode in views" :key="mode.id" type="button" :aria-pressed="view === mode.id"
+          class="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium"
+          :class="view === mode.id ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'"
+          @click="selectView(mode.id)">
+          <component :is="mode.icon" class="size-3.5" aria-hidden="true" />{{ mode.label }}
+        </button>
+      </div>
+    </div>
     <div class="grid grid-cols-3 gap-2 rounded-xl bg-muted/60 p-3 tabular-nums">
       <div v-for="item in [{ label: '总流量', value: total }, { label: '下载', value: data?.down }, { label: '上传', value: data?.up }]"
         :key="item.label" class="space-y-1">
@@ -56,7 +86,11 @@ const missing = computed(() => total.value - (data.value?.linked ?? 0))
         <div class="flex items-center gap-3 text-xs text-muted-foreground">
           <span><b class="text-emerald-500">↓</b> {{ formatBytes(row.down) }}</span>
           <span><b class="text-blue-500">↑</b> {{ formatBytes(row.up) }}</span>
-          <span class="ml-auto">{{ ((row.up + row.down) * 100 / Math.max(total, 1)).toFixed(1) }}%</span>
+          <span class="ml-auto">{{ share(row.up + row.down).toFixed(1) }}%</span>
+        </div>
+        <div v-if="view === 'chart'" aria-hidden="true" class="flex h-1.5 overflow-hidden rounded-full bg-muted">
+          <div class="bg-emerald-500" :style="{ width: share(row.down) + '%' }" />
+          <div class="bg-blue-500" :style="{ width: share(row.up) + '%' }" />
         </div>
       </div>
     </div>

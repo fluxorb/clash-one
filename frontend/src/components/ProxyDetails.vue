@@ -65,7 +65,6 @@ watch(step, () => {
       </template>
     </div>
     <div v-else :class="{ 'guide-focus rounded-lg p-3': guide }">
-      <h3 class="mb-2 text-sm font-semibold">访问域名与目标 IP</h3>
       <p v-if="!directory.traffic.enabled" class="mb-2 text-xs text-muted-foreground">已暂停统计，仅显示保留的记录。</p>
       <TrafficDetail :id="user.id" :days="directory.traffic.retentionDays" :guide="guide && directory.traffic.enabled" />
     </div>

@@ -172,11 +172,11 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
   }
   let count = 0
   api.newProxyPassword = async () => ({ password: 'Example00' + ++count })
-  function component(path, props, fields) {
+  function component(path, props, fields, storage) {
     const script = parse(read(path + '.vue')).descriptor.scriptSetup.content
-    const run = new Function('require', 'exports', 'defineProps', 'defineEmits', 'window',
+    const run = new Function('require', 'exports', 'defineProps', 'defineEmits', 'window', 'localStorage',
       transpile(script) + '\nreturn { ' + fields + ' }')
-    return run(key => imports[key] || {}, {}, () => props, () => (...args) => events.push(args), browser)
+    return run(key => imports[key] || {}, {}, () => props, () => (...args) => events.push(args), browser, storage)
   }
   api.systemStatus = async () => ({ settings: { proxyAuthEnabled: false } })
   const app = component('App', {}, 'loadStatus, status, activeTab, authenticated')
@@ -289,6 +289,34 @@ console.log('订阅表单、编辑字段与右键菜单测试通过')
   regular.select('连接配置')
   assert.equal(regular.tab.value, '连接配置')
   console.log('代理用户引导分步配置、切换流量、返回和普通模式测试通过')
+
+  const data = shallowRef({ page: 2, up: 20, down: 80, linked: 90 })
+  imports['@/lib/useTrafficPage'] = { useTrafficPage: () => ({ data }) }
+  const traffic = storage => component('components/TrafficDetail', { id: 'demo', days: 7 },
+    'view, selectView, share, order, search, period, data', storage)
+  const prefs = new Map()
+  const storage = { getItem: key => prefs.get(key), setItem: (key, value) => prefs.set(key, value) }
+  const stats = traffic(storage)
+  assert.equal(stats.view.value, 'chart')
+  stats.period.value = 'week'
+  stats.order.value = 'up'
+  stats.search.value = 'example'
+  stats.selectView('table')
+  assert.equal(stats.view.value, 'table')
+  assert.equal(traffic(storage).view.value, 'table')
+  stats.selectView('chart')
+  assert.equal(traffic(storage).view.value, 'chart')
+  assert.deepEqual([stats.period.value, stats.order.value, stats.search.value, stats.data.value.page],
+    ['week', 'up', 'example', 2])
+  // 包含未关联流量，分母不随搜索和翻页缩小。
+  assert.deepEqual([stats.share(60), stats.share(15), stats.share(75)], [60, 15, 75])
+  data.value = { page: 1, up: 0, down: 0, linked: 0 }
+  assert.equal(stats.share(0), 0)
+  const denied = () => { throw Error('storage disabled') }
+  const privateMode = traffic({ getItem: denied, setItem: denied })
+  privateMode.selectView('table')
+  assert.equal(privateMode.view.value, 'table')
+  console.log('流量图表与表格切换、占比、查询保留和存储异常测试通过')
   const address = editor({ directory: saved, action: 'address' })
   assert.equal(address.ip.value, host)
   address.ip.value = '10.1.1.2'
